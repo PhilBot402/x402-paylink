@@ -1,10 +1,14 @@
 import { createFacilitatorConfig } from "@coinbase/x402";
 import { HTTPFacilitatorClient, x402ResourceServer } from "@x402/core/server";
-import type { HTTPRequestContext, RouteConfig } from "@x402/core/http";
+import type { FacilitatorClient, HTTPRequestContext, RouteConfig } from "@x402/core/http";
 import type { Price } from "@x402/core/types";
+import { BatchSettlementEvmScheme } from "@x402/evm/batch-settlement/server";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { ExactSvmScheme } from "@x402/svm/exact/server";
 import { declareDiscoveryExtension, type BodyDiscoveryExtension } from "@x402/extensions/bazaar";
+import { BUILDER_CODE, builderCodeResourceServerExtension, declareBuilderCodeExtension } from "@x402/extensions/builder-code";
+import { getAddress, isAddress } from "viem";
+import { validateSvmAddress } from "@x402/svm";
 import { BASE_NETWORK, BASE_USDT, SOLANA_NETWORK, explorerUrl, type PayNetwork, type TokenSymbol } from "./tokens";
 import { toAtomic, type PayTarget } from "./pay";
 
@@ -20,12 +24,53 @@ function facilitatorClient() {
   return new HTTPFacilitatorClient({ url: "https://facilitator.payai.network" });
 }
 
-export const resourceServer = new x402ResourceServer(facilitatorClient())
-  .register(BASE_NETWORK, new ExactEvmScheme())
-  .register(
-    SOLANA_NETWORK,
-    new ExactSvmScheme({ rpcUrl: process.env.SOLANA_RPC_URL || process.env.NEXT_PUBLIC_SOLANA_RPC_URL }),
-  );
+function payToAddress() {
+  const value = process.env.PAY_TO?.trim() ?? "";
+  return isAddress(value) ? getAddress(value) : undefined;
+}
+
+function batchAwareFacilitator(): FacilitatorClient {
+  const inner = facilitatorClient();
+  const receiver = payToAddress();
+  if (!receiver || (process.env.CDP_API_KEY_ID && process.env.CDP_API_KEY_SECRET)) return inner;
+  return {
+    verify: (payload, requirements) => inner.verify(payload, requirements),
+    settle: (payload, requirements) => inner.settle(payload, requirements),
+    getSupported: async () => {
+      const supported = await inner.getSupported();
+      const kinds = supported.kinds.map((kind) => {
+        if (kind.scheme !== "batch-settlement" || kind.network !== BASE_NETWORK) return kind;
+        return {
+          ...kind,
+          extra: {
+            ...kind.extra,
+            voucherManager: ["facilitator"],
+            receiverAuthorizer: receiver,
+            withdrawDelay: 3600,
+            delegatedRefund: true,
+          },
+        };
+      });
+      return { ...supported, kinds };
+    },
+  };
+}
+
+const receiver = payToAddress();
+
+export const resourceServer = (() => {
+  const server = new x402ResourceServer(batchAwareFacilitator())
+    .register(BASE_NETWORK, new ExactEvmScheme())
+    .register(
+      SOLANA_NETWORK,
+      new ExactSvmScheme({ rpcUrl: process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com" }),
+    )
+    .registerExtension(builderCodeResourceServerExtension);
+  if (receiver) {
+    server.register(BASE_NETWORK, new BatchSettlementEvmScheme(receiver, { voucherStoreMode: "facilitator" }));
+  }
+  return server;
+})();
 
 function queryValue(value: string | string[] | undefined) {
   return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
@@ -54,6 +99,22 @@ function usdtPrice(amount: string, network: PayNetwork): Price {
   };
 }
 
+function builderCode() {
+  const code = process.env.X402_BUILDER_CODE || "bc_7m4qmalr";
+  if (!/^[a-z0-9_]{1,32}$/.test(code)) throw new Error("invalid X402_BUILDER_CODE");
+  return declareBuilderCodeExtension(code);
+}
+
+function serviceIconUrl(resource: string) {
+  const resourceUrl = new URL(resource);
+  return resourceUrl.protocol === "https:" &&
+    resourceUrl.hostname !== "localhost" &&
+    !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(resourceUrl.hostname) &&
+    !resourceUrl.hostname.includes(":")
+    ? `${resourceUrl.origin}/icon.png`
+    : "https://x402-paylink-philbot403.vercel.app/icon.png";
+}
+
 const discoverySchema = {
   type: "object",
   properties: {
@@ -77,6 +138,9 @@ const receiptSchema = {
   },
   required: ["ok", "txHash", "network", "token", "amount", "payTo", "explorerUrl", "memo"],
 };
+
+const PAYLINK_DESCRIPTION =
+  "Non-custodial x402 paylink for USDC and USDT on Base and Solana. Create your own free paylink by putting your Base and/or Solana address in /pay/<targets>?amount=1.50&tokens=USDC,USDT&label=memo (or call POST /api/create for a validated link + QR).";
 
 export function routeConfig(
   method: "GET" | "POST",
@@ -126,13 +190,6 @@ export function routeConfig(
   const pathParams = { [pathKey]: pathValue };
   const pathParamsSchema = { properties: { [pathKey]: { type: "string" } }, required: [pathKey] };
   const resourceUrl = new URL(resource);
-  const iconUrl =
-    resourceUrl.protocol === "https:" &&
-    resourceUrl.hostname !== "localhost" &&
-    !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(resourceUrl.hostname) &&
-    !resourceUrl.hostname.includes(":")
-      ? `${resourceUrl.origin}/icon.png`
-      : "https://x402-paylink-philbot403.vercel.app/icon.png";
   const declared = declareDiscoveryExtension(
     method === "GET"
       ? { input: discoveryInput, inputSchema: discoverySchema, pathParams, pathParamsSchema, output }
@@ -157,16 +214,102 @@ export function routeConfig(
   return {
     accepts,
     resource,
-    description: "Non-custodial x402 paylink for USDC and USDT on Base and Solana",
+    description: PAYLINK_DESCRIPTION,
     mimeType: "application/json",
     serviceName: "x402 Paylink",
     tags: ["checkout", "links", "qr", "invoicing", "transfers"],
-    iconUrl,
+    iconUrl: serviceIconUrl(resource),
     extensions: {
       bazaar: {
         ...declared.bazaar,
         routeTemplate: resourceUrl.pathname.replace(pathValue, `:${pathKey}`),
       },
+      [BUILDER_CODE]: builderCode(),
+    },
+  };
+}
+
+const createInput = {
+  targets: "0x0000000000000000000000000000000000000001",
+  amount: "1.50",
+  tokens: ["USDC", "USDT"],
+  label: "invoice-123",
+};
+
+const createInputSchema = {
+  type: "object",
+  properties: {
+    targets: {
+      description: "Base and/or Solana recipient address, or addresses",
+      oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+    },
+    amount: { description: "USD amount, e.g. 1.50", oneOf: [{ type: "string" }, { type: "number" }] },
+    tokens: { type: "array", items: { type: "string", enum: ["USDC", "USDT"] } },
+    label: { type: "string", description: "Optional payment label" },
+  },
+  required: ["targets", "amount"],
+};
+
+const createOutputSchema = {
+  properties: {
+    paylinkUrl: { type: "string" },
+    apiUrl: { type: "string" },
+    qrSvg: { type: "string" },
+    targets: { type: "string" },
+    amount: { type: "string" },
+    tokens: { type: "array", items: { type: "string" } },
+    label: { type: "string" },
+  },
+  required: ["paylinkUrl", "apiUrl", "qrSvg", "targets", "amount", "tokens", "label"],
+};
+
+export function createRouteConfig(resource: string): RouteConfig {
+  const payTo = payToAddress();
+  const svmPayTo = process.env.SVM_PAY_TO?.trim() ?? "";
+  const accepts = [];
+  if (payTo) {
+    accepts.push({
+      scheme: "batch-settlement",
+      price: "$0.001",
+      network: BASE_NETWORK,
+      payTo,
+      extra: { minDeposit: "100000" },
+    });
+    accepts.push({ scheme: "exact", price: "$0.001", network: BASE_NETWORK, payTo });
+  }
+  if (svmPayTo && validateSvmAddress(svmPayTo)) {
+    accepts.push({ scheme: "exact", price: "$0.001 USDC", network: SOLANA_NETWORK, payTo: svmPayTo });
+  }
+  const origin = new URL(resource).origin;
+  const declared = declareDiscoveryExtension({
+    input: createInput,
+    inputSchema: createInputSchema,
+    bodyType: "json",
+    output: {
+      example: {
+        paylinkUrl: `${origin}/pay/${createInput.targets}?amount=1.50&tokens=USDC,USDT&label=invoice-123`,
+        apiUrl: `${origin}/api/pay/${createInput.targets}?amount=1.50&tokens=USDC,USDT&label=invoice-123`,
+        qrSvg: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+        targets: createInput.targets,
+        amount: "1.50",
+        tokens: ["USDC", "USDT"],
+        label: "invoice-123",
+      },
+      schema: createOutputSchema,
+    },
+  });
+  return {
+    accepts,
+    resource,
+    description:
+      "Create a validated x402 paylink URL and QR for USDC and USDT on Base and Solana. Free minting is also available at /pay/<targets>?amount=1.50&tokens=USDC,USDT&label=memo.",
+    mimeType: "application/json",
+    serviceName: "x402 Paylink",
+    tags: ["checkout", "links", "qr", "invoicing", "transfers"],
+    iconUrl: serviceIconUrl(resource),
+    extensions: {
+      bazaar: { ...declared.bazaar, routeTemplate: "/api/create" },
+      [BUILDER_CODE]: builderCode(),
     },
   };
 }
