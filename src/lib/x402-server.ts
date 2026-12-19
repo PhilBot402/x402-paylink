@@ -152,7 +152,7 @@ export function routeConfig(
     description: "Non-custodial x402 paylink for USDC and USDT on Base and Solana",
     mimeType: "application/json",
     serviceName: "x402 Paylink",
-    tags: ["payments", "paylink", "base", "solana", "usdc"],
+    tags: ["checkout", "links", "qr", "invoicing", "transfers"],
     extensions: {
       bazaar: {
         ...declared.bazaar,
