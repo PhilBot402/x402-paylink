@@ -56,7 +56,7 @@ export function parseTargets(raw: string): PayTarget[] | { error: string } {
   return targets;
 }
 
-function parseTokens(raw: string): TokenSymbol[] | { error: string } {
+export function parseTokens(raw: string): TokenSymbol[] | { error: string } {
   if (!raw) return ["USDC", "USDT"];
   const tokens = raw
     .split(",")

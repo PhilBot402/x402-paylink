@@ -25,10 +25,15 @@ export function explorerUrl(network: PayNetwork, txHash: string) {
   return network === "base" ? `https://basescan.org/tx/${txHash}` : `https://solscan.io/tx/${txHash}`;
 }
 
+function proxyRpcUrl(path: "/api/rpc/base" | "/api/rpc/solana") {
+  if (typeof window !== "undefined") return new URL(path, window.location.origin).href;
+  return path;
+}
+
 export function solanaRpcUrl() {
-  return process.env.NEXT_PUBLIC_SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com";
+  return proxyRpcUrl("/api/rpc/solana");
 }
 
 export function baseRpcUrl() {
-  return process.env.NEXT_PUBLIC_BASE_RPC_URL || "https://mainnet.base.org";
+  return proxyRpcUrl("/api/rpc/base");
 }
