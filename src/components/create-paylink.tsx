@@ -8,6 +8,8 @@ import { detectNetwork, encodeTargets, parseAmount, type PayTarget } from "@/lib
 import type { PayNetwork, TokenSymbol } from "@/lib/tokens";
 import { ChainIcon, TokenIcon } from "./icons";
 
+const PRESETS = ["1", "5", "10", "25", "50", "100"];
+
 function shortAddr(value: string) {
   return `${value.slice(0, 6)}…${value.slice(-4)}`;
 }
@@ -16,13 +18,16 @@ export function CreatePaylink() {
   const [input, setInput] = useState("");
   const [recipients, setRecipients] = useState<PayTarget[]>([]);
   const [leaving, setLeaving] = useState<PayNetwork | null>(null);
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState("1");
+  const [custom, setCustom] = useState(false);
   const [usdc, setUsdc] = useState(true);
   const [usdt, setUsdt] = useState(true);
   const [label, setLabel] = useState("");
   const [qr, setQr] = useState("");
-  const [copied, setCopied] = useState<"link" | "api" | null>(null);
+  const [copied, setCopied] = useState<"link" | "required" | null>(null);
   const [origin, setOrigin] = useState("");
+  const [required, setRequired] = useState("");
+  const [showRequired, setShowRequired] = useState(false);
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -30,23 +35,20 @@ export function CreatePaylink() {
 
   const detected = detectNetwork(input);
   const tokens = [usdc ? "USDC" : "", usdt ? "USDT" : ""].filter(Boolean) as TokenSymbol[];
-  const amountOk = !amount || Boolean(parseAmount(amount));
+  const amountOk = Boolean(parseAmount(amount));
   const ready = recipients.length > 0 && tokens.length > 0 && amountOk;
   const targets = encodeTargets(recipients);
 
   const paylink = useMemo(() => {
     if (!ready || !origin) return "";
-    const params = new URLSearchParams();
-    params.set("to", targets);
-    if (amount) params.set("amount", amount);
-    params.set("tokens", tokens.join(","));
-    if (label) params.set("label", label);
-    return `${origin}/pay?${params.toString()}`;
+    const query = [`amount=${amount}`, `tokens=${tokens.join(",")}`];
+    if (label) query.push(`label=${encodeURIComponent(label)}`);
+    return `${origin}/pay/${targets}?${query.join("&")}`;
   }, [ready, origin, targets, amount, tokens, label]);
 
-  const apiUrl = ready && origin ? `${origin}/api/pay/${targets}` : "";
-
   useEffect(() => {
+    setRequired("");
+    setShowRequired(false);
     if (!paylink) {
       setQr("");
       return;
@@ -74,14 +76,22 @@ export function CreatePaylink() {
     }, 160);
   }
 
-  async function copy(value: string, kind: "link" | "api") {
+  async function copy(value: string, kind: "link" | "required") {
     await navigator.clipboard.writeText(value);
     setCopied(kind);
     window.setTimeout(() => setCopied(null), 1200);
   }
 
+  async function probeRequired() {
+    const response = await fetch(paylink, { headers: { Accept: "application/json" } });
+    const header = response.headers.get("PAYMENT-REQUIRED");
+    if (!header) return;
+    setRequired(JSON.stringify(JSON.parse(atob(header)), null, 2));
+    setShowRequired(true);
+  }
+
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8">
+    <div className="mx-auto flex min-h-full w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8">
       <header className="flex items-center gap-2">
         <span className="flex -space-x-1">
           <ChainIcon network="base" className="h-5 w-5" />
@@ -90,7 +100,7 @@ export function CreatePaylink() {
         <h1 className="text-lg font-semibold tracking-tight">x402 Paylink</h1>
       </header>
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className={cn("grid min-w-0 gap-4", paylink && "lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]")}>
         <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-border bg-card p-4">
           <div className="flex min-w-0 gap-2">
             <div
@@ -174,77 +184,121 @@ export function CreatePaylink() {
             })}
           </div>
 
-          <div className="grid min-w-0 grid-cols-2 gap-2">
+          <div className="flex flex-wrap gap-2">
+            {PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => {
+                  setCustom(false);
+                  setAmount(preset);
+                }}
+                className={cn(
+                  "rounded-xl border px-3 py-2 text-sm",
+                  !custom && amount === preset ? "border-zinc-500 bg-zinc-800" : "border-border text-muted",
+                )}
+              >
+                ${preset}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setCustom(true)}
+              className={cn(
+                "rounded-xl border px-3 py-2 text-sm",
+                custom ? "border-zinc-500 bg-zinc-800" : "border-border text-muted",
+              )}
+            >
+              Custom
+            </button>
+          </div>
+
+          {custom && (
             <input
               value={amount}
               onChange={(e) => setAmount(e.target.value.trim())}
-              placeholder="Amount"
+              placeholder="0.00"
               inputMode="decimal"
               className={cn(
                 "min-w-0 w-full rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm outline-none focus:border-zinc-500",
                 !amountOk ? "border-red-500/70" : "",
               )}
             />
-            <input
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              placeholder="Label"
-              className="min-w-0 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm outline-none focus:border-zinc-500"
-            />
-          </div>
+          )}
+
+          <input
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="Label"
+            className="min-w-0 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm outline-none focus:border-zinc-500"
+          />
         </section>
 
-        <section className="grid min-w-0 content-start gap-4 overflow-hidden rounded-2xl border border-border bg-card p-4">
-          <div className="flex min-h-56 items-center justify-center rounded-xl bg-white p-3">
-            {qr ? (
-              <img src={qr} alt="Paylink QR" className="h-52 w-52" />
-            ) : (
-              <div className="h-52 w-52 rounded-lg bg-zinc-100" />
-            )}
-          </div>
-          <p className={cn("break-all font-mono text-xs", paylink ? "text-foreground" : "text-muted")}>
-            {paylink || "—"}
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={!paylink}
-              onClick={() => copy(paylink, "link")}
-              aria-label="Copy paylink"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border disabled:opacity-30"
-            >
-              {copied === "link" ? <Check size={16} /> : <Copy size={16} />}
-            </button>
-            <a
-              href={qr || undefined}
-              download="x402-paylink.png"
-              aria-label="Download QR"
-              className={cn(
-                "inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border",
-                !qr ? "pointer-events-none opacity-30" : "",
-              )}
-            >
-              <Download size={16} />
-            </a>
-          </div>
-          {apiUrl && (
-            <details className="rounded-xl border border-border px-3 py-2">
-              <summary className="cursor-pointer text-xs text-muted">Agent API</summary>
-              <div className="mt-2 flex items-start gap-2">
-                <p className="min-w-0 flex-1 break-all font-mono text-xs">{apiUrl}</p>
-                <button
-                  type="button"
-                  onClick={() => copy(apiUrl, "api")}
-                  aria-label="Copy API"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border"
-                >
-                  {copied === "api" ? <Check size={14} /> : <Copy size={14} />}
-                </button>
+        {paylink && (
+          <section className="grid min-w-0 content-start gap-4 overflow-hidden rounded-2xl border border-border bg-card p-4">
+            <div className="flex min-h-56 items-center justify-center rounded-xl bg-white p-3">
+              {qr ? <img src={qr} alt="Paylink QR" className="h-52 w-52" /> : <div className="h-52 w-52" />}
+            </div>
+            <p className="break-all font-mono text-xs">{paylink}</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => copy(paylink, "link")}
+                aria-label="Copy paylink"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border"
+              >
+                {copied === "link" ? <Check size={16} /> : <Copy size={16} />}
+              </button>
+              <a
+                href={qr || undefined}
+                download="x402-paylink.png"
+                aria-label="Download QR"
+                className={cn(
+                  "inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border",
+                  !qr ? "pointer-events-none opacity-30" : "",
+                )}
+              >
+                <Download size={16} />
+              </a>
+              <button
+                type="button"
+                onClick={probeRequired}
+                className="inline-flex h-10 items-center rounded-xl border border-border px-3 text-xs"
+              >
+                402 PaymentRequired
+              </button>
+            </div>
+            {showRequired && required && (
+              <div className="grid gap-2">
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => copy(required, "required")}
+                    aria-label="Copy 402 JSON"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border"
+                  >
+                    {copied === "required" ? <Check size={14} /> : <Copy size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowRequired(false)}
+                    className="inline-flex h-8 items-center rounded-lg border border-border px-2 text-xs text-muted"
+                  >
+                    Hide
+                  </button>
+                </div>
+                <pre className="max-h-64 overflow-auto rounded-xl bg-zinc-950 p-3 font-mono text-[11px] leading-5 text-zinc-200">
+                  {required}
+                </pre>
               </div>
-            </details>
-          )}
-        </section>
+            )}
+          </section>
+        )}
       </div>
+
+      <footer className="mt-auto flex justify-center pt-4">
+        <span className="rounded-full border border-border px-3 py-1 text-[11px] text-muted">Powered by x402</span>
+      </footer>
     </div>
   );
 }
