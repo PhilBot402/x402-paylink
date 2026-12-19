@@ -10,11 +10,13 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@coinbase/wallet-sdk": "^4.4.0",
     "@coinbase/x402": "^2.1.0",
     "@solana/kit": "^8.7.0",
     "@tanstack/react-query": "^5.108.9",
     "@wallet-standard/app": "^1.1.1",
     "@wallet-standard/react": "^1.0.3",
+    "@walletconnect/ethereum-provider": "^2.26.2",
     "@x402/core": "^2.34.0",
     "@x402/evm": "^2.34.0",
     "@x402/extensions": "^2.34.0",

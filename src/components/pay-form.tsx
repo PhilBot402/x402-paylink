@@ -2,17 +2,25 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
+import { Check, Copy } from "lucide-react";
 import { erc20Abi, formatUnits } from "viem";
 import {
   useConnect,
   useConnection,
   useConnectors,
+  useDisconnect,
   usePublicClient,
   useReadContract,
   useSwitchChain,
   useWalletClient,
 } from "wagmi";
-import { useConnect as useSolanaConnect, useWallets, type UiWallet, type UiWalletAccount } from "@wallet-standard/react";
+import {
+  useConnect as useSolanaConnect,
+  useDisconnect as useSolanaDisconnect,
+  useWallets,
+  type UiWallet,
+  type UiWalletAccount,
+} from "@wallet-standard/react";
 import { address, createSolanaRpc } from "@solana/kit";
 import { wrapFetchWithPayment } from "@x402/fetch";
 import { x402Client } from "@x402/core/client";
@@ -45,6 +53,15 @@ type Receipt = {
   memo: string;
 };
 
+declare global {
+  interface Window {
+    ethereum?: unknown;
+    solana?: unknown;
+    solflare?: unknown;
+    phantom?: { ethereum?: unknown; solana?: unknown };
+  }
+}
+
 function parseTokens(value: string | null): TokenSymbol[] {
   const tokens = (value || "USDC,USDT")
     .split(",")
@@ -71,6 +88,26 @@ function shortAddr(value: string) {
   return `${value.slice(0, 6)}…${value.slice(-4)}`;
 }
 
+function isMobile() {
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+function hasInjectedEvm() {
+  return Boolean(window.ethereum || window.phantom?.ethereum);
+}
+
+function hasInjectedSolana() {
+  return Boolean(window.phantom?.solana || window.solflare || window.solana);
+}
+
+function coinbaseDappUrl() {
+  return `https://go.cb-w.com/dapp?cb_url=${encodeURIComponent(window.location.href)}`;
+}
+
+function phantomBrowseUrl() {
+  return `https://phantom.app/ul/browse/${encodeURIComponent(window.location.href)}?ref=${encodeURIComponent(window.location.origin)}`;
+}
+
 export function PayForm() {
   const search = useSearchParams();
   const params = useParams<{ targets?: string }>();
@@ -89,15 +126,22 @@ export function PayForm() {
   const [solBalance, setSolBalance] = useState("");
   const [walletName, setWalletName] = useState("");
   const [solAccount, setSolAccount] = useState<UiWalletAccount | null>(null);
+  const [copied, setCopied] = useState("");
+  const [pickBase, setPickBase] = useState(false);
+  const [mobile, setMobile] = useState(false);
+  const [injectedEvm, setInjectedEvm] = useState(false);
+  const [injectedSol, setInjectedSol] = useState(false);
 
   const { address: evmAddress, isConnected, chainId } = useConnection();
   const connectors = useConnectors();
-  const { connectAsync } = useConnect();
+  const { connectAsync, isPending: connectingBase } = useConnect();
+  const { disconnect: disconnectBase } = useDisconnect();
   const { switchChainAsync } = useSwitchChain();
   const { data: walletClient } = useWalletClient();
   const publicClient = usePublicClient();
   const wallets = useWallets().filter(isSolanaWallet);
   const selectedWallet = wallets.find((wallet) => wallet.name === walletName) || wallets[0];
+  const solConnected = solAccount || selectedWallet?.accounts[0] || null;
 
   const endpoint = `/api/pay/${encodeTargets(recipients)}`;
   const amountLocked = Boolean(parseAmount(fixedAmount));
@@ -119,14 +163,31 @@ export function PayForm() {
   }, [token, tokens]);
 
   useEffect(() => {
-    if (network !== "solana" || !solAccount) {
+    const sync = () => {
+      setMobile(isMobile());
+      setInjectedEvm(hasInjectedEvm());
+      setInjectedSol(hasInjectedSolana());
+    };
+    sync();
+    window.addEventListener("ethereum#initialized", sync);
+    const id = window.setInterval(sync, 300);
+    const stop = window.setTimeout(() => window.clearInterval(id), 2400);
+    return () => {
+      window.removeEventListener("ethereum#initialized", sync);
+      window.clearInterval(id);
+      window.clearTimeout(stop);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (network !== "solana" || !solConnected) {
       setSolBalance("");
       return;
     }
     const rpc = createSolanaRpc(solanaRpcUrl());
     rpc
       .getTokenAccountsByOwner(
-        address(solAccount.address),
+        address(solConnected.address),
         { mint: address(tokenAddress("solana", token)) },
         { encoding: "jsonParsed" },
       )
@@ -139,12 +200,27 @@ export function PayForm() {
         setSolBalance(formatUnits(total, 6));
       })
       .catch(() => setSolBalance(""));
-  }, [network, solAccount, token]);
+  }, [network, solConnected, token]);
 
-  async function connectBase() {
-    const connector = connectors[0];
-    if (!connector) throw new Error("No EVM wallet found");
+  async function copyAddress(value: string) {
+    await navigator.clipboard.writeText(value);
+    setCopied(value);
+    window.setTimeout(() => setCopied(""), 1200);
+  }
+
+  async function connectBase(connector = connectors.find((item) => item.id === "coinbaseWalletSDK")) {
+    if (!connector) throw new Error("Coinbase Wallet unavailable");
     await connectAsync({ connector, chainId: 8453 });
+    setPickBase(false);
+  }
+
+  async function onConnectBase() {
+    setError("");
+    if (hasInjectedEvm()) {
+      setPickBase(true);
+      return;
+    }
+    await connectBase();
   }
 
   async function pay() {
@@ -188,10 +264,10 @@ export function PayForm() {
         );
         client.register(BASE_NETWORK, new ExactEvmScheme(signer, { rpcUrl: baseRpcUrl() }));
       } else {
-        if (!selectedWallet || !solAccount) throw new Error("Connect a Solana wallet");
+        if (!selectedWallet || !solConnected) throw new Error("Connect a Solana wallet");
         client.register(
           SOLANA_NETWORK,
-          new ExactSvmScheme(solanaSigner(selectedWallet, solAccount), {
+          new ExactSvmScheme(solanaSigner(selectedWallet, solConnected), {
             rpcUrl: solanaRpcUrl(),
             transactionVersions: [0],
           }),
@@ -222,13 +298,18 @@ export function PayForm() {
 
   if (!networks.length) {
     return (
-      <div className="mx-auto flex w-full max-w-md flex-col gap-2 px-4 py-16 text-center">
+      <div className="mx-auto flex w-full max-w-md flex-col gap-6 px-4 py-16 text-center">
         <p className="text-sm text-muted">Invalid paylink</p>
+        <PoweredBy />
       </div>
     );
   }
 
-  const connected = network === "base" ? isConnected : Boolean(solAccount || selectedWallet?.accounts[0]);
+  const connected = network === "base" ? isConnected : Boolean(solConnected);
+  const baseChoices = connectors.filter((connector) => {
+    if (connector.id === "coinbaseWalletSDK" || connector.id === "walletConnect") return true;
+    return injectedEvm && (connector.type === "injected" || connector.id === "injected");
+  });
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 py-10">
@@ -242,15 +323,23 @@ export function PayForm() {
       </header>
 
       <section className="grid gap-4 rounded-2xl border border-border bg-card p-4">
-        <div className="flex flex-wrap gap-2">
+        <div className="grid gap-2">
           {recipients.map((item) => (
-            <span
-              key={item.network}
-              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 font-mono text-xs"
-            >
-              <ChainIcon network={item.network} className="h-3.5 w-3.5" />
-              {shortAddr(item.address)}
-            </span>
+            <div key={item.network} className="flex items-center gap-2">
+              <span className="w-12 shrink-0 text-xs text-muted">Pay to</span>
+              <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 font-mono text-xs">
+                <ChainIcon network={item.network} className="h-3.5 w-3.5" />
+                <span className="truncate">{shortAddr(item.address)}</span>
+                <button
+                  type="button"
+                  onClick={() => copyAddress(item.address)}
+                  aria-label={`Copy ${item.network} recipient`}
+                  className="ml-auto inline-flex h-5 w-5 items-center justify-center text-muted"
+                >
+                  {copied === item.address ? <Check size={12} /> : <Copy size={12} />}
+                </button>
+              </span>
+            </div>
           ))}
         </div>
 
@@ -263,6 +352,7 @@ export function PayForm() {
                 onClick={() => {
                   setNetwork(item);
                   setError("");
+                  setPickBase(false);
                 }}
                 className={cn(
                   "inline-flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm",
@@ -311,27 +401,54 @@ export function PayForm() {
         </div>
 
         {network === "base" ? (
-          isConnected ? (
-            <p className="truncate text-center font-mono text-xs text-muted">
-              {evmAddress}
-              {evmBalance !== undefined ? ` · ${formatUnits(evmBalance, 6)} ${token}` : ""}
-            </p>
+          isConnected && evmAddress ? (
+            <FromRow
+              network="base"
+              address={evmAddress}
+              detail={evmBalance !== undefined ? `${formatUnits(evmBalance, 6)} ${token}` : ""}
+              onDisconnect={() => disconnectBase()}
+            />
           ) : (
-            <button
-              type="button"
-              onClick={() => connectBase().catch(() => setError("No Base wallet found"))}
-              className="rounded-xl bg-base px-3 py-2.5 text-sm text-white"
-            >
-              Connect
-            </button>
+            <div className="grid gap-2">
+              {pickBase ? (
+                baseChoices.map((connector) => (
+                  <button
+                    key={connector.uid}
+                    type="button"
+                    disabled={connectingBase}
+                    onClick={() => connectBase(connector).catch((err) => setError(err instanceof Error ? err.message : "Connect failed"))}
+                    className="rounded-xl bg-base px-3 py-2.5 text-sm text-white disabled:opacity-40"
+                  >
+                    {connector.name}
+                  </button>
+                ))
+              ) : (
+                <button
+                  type="button"
+                  disabled={connectingBase}
+                  onClick={() => onConnectBase().catch((err) => setError(err instanceof Error ? err.message : "Connect failed"))}
+                  className="rounded-xl bg-base px-3 py-2.5 text-sm text-white disabled:opacity-40"
+                >
+                  {connectingBase ? "Connecting…" : "Connect"}
+                </button>
+              )}
+              {mobile && !injectedEvm && <MobileLinks coinbase phantom />}
+            </div>
           )
+        ) : solConnected && selectedWallet ? (
+          <SolanaFrom
+            wallet={selectedWallet}
+            account={solConnected}
+            balance={solBalance}
+            token={token}
+            onAccount={setSolAccount}
+          />
         ) : (
           <SolanaConnect
             wallets={wallets}
             selected={selectedWallet}
-            account={solAccount}
-            balance={solBalance}
-            token={token}
+            injected={injectedSol}
+            mobile={mobile}
             onWallet={setWalletName}
             onAccount={setSolAccount}
           />
@@ -358,6 +475,64 @@ export function PayForm() {
           </div>
         )}
       </section>
+      <PoweredBy />
+    </div>
+  );
+}
+
+function PoweredBy() {
+  return (
+    <p className="mx-auto rounded-full border border-border bg-card px-2.5 py-1 text-center text-[11px] text-muted">
+      Powered by x402
+    </p>
+  );
+}
+
+function FromRow({
+  network,
+  address,
+  detail,
+  onDisconnect,
+}: {
+  network: PayNetwork;
+  address: string;
+  detail: string;
+  onDisconnect: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-12 shrink-0 text-xs text-muted">From</span>
+      <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 font-mono text-xs">
+        <ChainIcon network={network} className="h-3.5 w-3.5" />
+        <span className="truncate">{shortAddr(address)}</span>
+        {detail ? <span className="truncate text-muted">· {detail}</span> : null}
+      </span>
+      <button type="button" onClick={onDisconnect} className="shrink-0 text-xs text-muted">
+        Disconnect
+      </button>
+    </div>
+  );
+}
+
+function MobileLinks({ coinbase, phantom }: { coinbase?: boolean; phantom?: boolean }) {
+  return (
+    <div className="flex flex-wrap justify-center gap-2">
+      {coinbase && (
+        <a
+          href={coinbaseDappUrl()}
+          className="rounded-full border border-border px-2.5 py-1 text-[11px] text-muted"
+        >
+          Coinbase Wallet
+        </a>
+      )}
+      {phantom && (
+        <a
+          href={phantomBrowseUrl()}
+          className="rounded-full border border-border px-2.5 py-1 text-[11px] text-muted"
+        >
+          Phantom
+        </a>
+      )}
     </div>
   );
 }
@@ -365,53 +540,53 @@ export function PayForm() {
 function SolanaConnect({
   wallets,
   selected,
-  account,
-  balance,
-  token,
+  injected,
+  mobile,
   onWallet,
   onAccount,
 }: {
   wallets: readonly UiWallet[];
   selected?: UiWallet;
-  account: UiWalletAccount | null;
-  balance: string;
-  token: TokenSymbol;
+  injected: boolean;
+  mobile: boolean;
   onWallet: (name: string) => void;
   onAccount: (account: UiWalletAccount | null) => void;
 }) {
-  if (!selected) return <p className="text-center text-sm text-muted">No Solana wallet</p>;
-  return (
-    <SolanaConnectButton
-      wallets={wallets}
-      selected={selected}
-      account={account}
-      balance={balance}
-      token={token}
-      onWallet={onWallet}
-      onAccount={onAccount}
-    />
-  );
+  if (selected) {
+    return (
+      <SolanaConnectButton
+        wallets={wallets}
+        selected={selected}
+        onWallet={onWallet}
+        onAccount={onAccount}
+      />
+    );
+  }
+  if (mobile && !injected) {
+    return (
+      <a
+        href={phantomBrowseUrl()}
+        className="rounded-xl bg-emerald-500 px-3 py-2.5 text-center text-sm text-zinc-950"
+      >
+        Open in Phantom
+      </a>
+    );
+  }
+  return <p className="text-center text-sm text-muted">{injected ? "Detecting Solana wallet…" : "No Solana wallet"}</p>;
 }
 
 function SolanaConnectButton({
   wallets,
   selected,
-  account,
-  balance,
-  token,
   onWallet,
   onAccount,
 }: {
   wallets: readonly UiWallet[];
   selected: UiWallet;
-  account: UiWalletAccount | null;
-  balance: string;
-  token: TokenSymbol;
   onWallet: (name: string) => void;
   onAccount: (account: UiWalletAccount | null) => void;
 }) {
   const [connecting, connect] = useSolanaConnect(selected);
-  const connected = account || selected.accounts[0] || null;
   return (
     <div className="grid gap-2">
       {wallets.length > 1 && (
@@ -428,21 +603,40 @@ function SolanaConnectButton({
           ))}
         </select>
       )}
-      {connected ? (
-        <p className="truncate text-center font-mono text-xs text-muted">
-          {connected.address}
-          {balance ? ` · ${balance} ${token}` : ""}
-        </p>
-      ) : (
-        <button
-          type="button"
-          disabled={connecting}
-          onClick={() => connect().then((accounts) => onAccount(accounts[0] || null))}
-          className="rounded-xl bg-emerald-500 px-3 py-2.5 text-sm text-zinc-950"
-        >
-          {connecting ? "Connecting…" : "Connect"}
-        </button>
-      )}
+      <button
+        type="button"
+        disabled={connecting}
+        onClick={() => connect().then((accounts) => onAccount(accounts[0] || null))}
+        className="rounded-xl bg-emerald-500 px-3 py-2.5 text-sm text-zinc-950"
+      >
+        {connecting ? "Connecting…" : "Connect"}
+      </button>
     </div>
+  );
+}
+
+function SolanaFrom({
+  wallet,
+  account,
+  balance,
+  token,
+  onAccount,
+}: {
+  wallet: UiWallet;
+  account: UiWalletAccount;
+  balance: string;
+  token: TokenSymbol;
+  onAccount: (account: UiWalletAccount | null) => void;
+}) {
+  const [, disconnect] = useSolanaDisconnect(wallet);
+  return (
+    <FromRow
+      network="solana"
+      address={account.address}
+      detail={balance ? `${balance} ${token}` : ""}
+      onDisconnect={() => {
+        disconnect().finally(() => onAccount(null));
+      }}
+    />
   );
 }
