@@ -125,6 +125,14 @@ export function routeConfig(
   };
   const pathParams = { [pathKey]: pathValue };
   const pathParamsSchema = { properties: { [pathKey]: { type: "string" } }, required: [pathKey] };
+  const resourceUrl = new URL(resource);
+  const iconUrl =
+    resourceUrl.protocol === "https:" &&
+    resourceUrl.hostname !== "localhost" &&
+    !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(resourceUrl.hostname) &&
+    !resourceUrl.hostname.includes(":")
+      ? `${resourceUrl.origin}/icon.png`
+      : "https://x402-paylink-philbot403.vercel.app/icon.png";
   const declared = declareDiscoveryExtension(
     method === "GET"
       ? { input: discoveryInput, inputSchema: discoverySchema, pathParams, pathParamsSchema, output }
@@ -153,10 +161,11 @@ export function routeConfig(
     mimeType: "application/json",
     serviceName: "x402 Paylink",
     tags: ["checkout", "links", "qr", "invoicing", "transfers"],
+    iconUrl,
     extensions: {
       bazaar: {
         ...declared.bazaar,
-        routeTemplate: new URL(resource).pathname.replace(pathValue, `:${pathKey}`),
+        routeTemplate: resourceUrl.pathname.replace(pathValue, `:${pathKey}`),
       },
     },
   };

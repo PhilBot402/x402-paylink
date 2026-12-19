@@ -16,6 +16,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "x402 Paylink",
   description: "Non-custodial x402 v2 paylinks and QR codes for USDC and USDT on Base and Solana",
+  icons: { icon: "/icon.png", apple: "/icon.png" },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
