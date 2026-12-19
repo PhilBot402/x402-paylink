@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { erc20Abi, formatUnits } from "viem";
 import {
   useConnect,
@@ -53,8 +53,8 @@ function parseTokens(value: string | null): TokenSymbol[] {
   return tokens.length ? tokens : ["USDC", "USDT"];
 }
 
-function targetsFromSearch(search: URLSearchParams): PayTarget[] {
-  const to = search.get("to");
+function targetsFromSearch(search: URLSearchParams, pathTargets = ""): PayTarget[] {
+  const to = pathTargets || search.get("to");
   if (to) {
     const parsed = parseTargets(to);
     return "error" in parsed ? [] : parsed;
@@ -73,7 +73,8 @@ function shortAddr(value: string) {
 
 export function PayForm() {
   const search = useSearchParams();
-  const recipients = targetsFromSearch(search);
+  const params = useParams<{ targets?: string }>();
+  const recipients = targetsFromSearch(search, typeof params.targets === "string" ? params.targets : "");
   const networks = recipients.map((item) => item.network);
   const fixedAmount = search.get("amount") || "";
   const label = search.get("label") || search.get("memo") || "";
