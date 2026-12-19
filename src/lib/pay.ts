@@ -2,9 +2,14 @@ import { isAddress } from "viem";
 import { validateSvmAddress } from "@x402/svm";
 import type { PayNetwork, TokenSymbol } from "./tokens";
 
+export type PayTarget = {
+  network: PayNetwork;
+  address: string;
+};
+
 export type PayParams = {
   amount: string;
-  token: TokenSymbol | "";
+  tokens: TokenSymbol[];
   memo: string;
 };
 
@@ -18,8 +23,49 @@ export function toAtomic(amount: string) {
   return (BigInt(whole) * 1_000_000n + BigInt(frac.padEnd(6, "0"))).toString();
 }
 
+export function detectNetwork(address: string): PayNetwork | null {
+  if (isAddress(address)) return "base";
+  if (validateSvmAddress(address)) return "solana";
+  return null;
+}
+
 export function isPayAddress(network: PayNetwork, address: string) {
-  return network === "base" ? isAddress(address) : validateSvmAddress(address);
+  return detectNetwork(address) === network;
+}
+
+export function encodeTargets(targets: PayTarget[]) {
+  const base = targets.find((item) => item.network === "base")?.address;
+  const solana = targets.find((item) => item.network === "solana")?.address;
+  return [base, solana].filter(Boolean).join("+");
+}
+
+export function parseTargets(raw: string): PayTarget[] | { error: string } {
+  const parts = decodeURIComponent(raw)
+    .replace(/ /g, "+")
+    .split(/[+,]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (!parts.length) return { error: "invalid address" };
+  const targets: PayTarget[] = [];
+  for (const address of parts) {
+    const network = detectNetwork(address);
+    if (!network) return { error: "invalid address" };
+    if (targets.some((item) => item.network === network)) return { error: "one address per chain" };
+    targets.push({ network, address });
+  }
+  return targets;
+}
+
+function parseTokens(raw: string): TokenSymbol[] | { error: string } {
+  if (!raw) return ["USDC", "USDT"];
+  const tokens = raw
+    .split(",")
+    .map((item) => item.trim().toUpperCase())
+    .filter(Boolean);
+  if (!tokens.length || tokens.some((item) => item !== "USDC" && item !== "USDT")) {
+    return { error: "token must be USDC or USDT" };
+  }
+  return [...new Set(tokens)] as TokenSymbol[];
 }
 
 export async function readPayParams(request: Request): Promise<PayParams | { error: string }> {
@@ -33,11 +79,13 @@ export async function readPayParams(request: Request): Promise<PayParams | { err
     }
   }
   const amount = String(body.amount ?? url.searchParams.get("amount") ?? "");
-  const tokenRaw = String(body.token ?? url.searchParams.get("token") ?? "").toUpperCase();
+  const tokens = parseTokens(
+    String(body.tokens ?? url.searchParams.get("tokens") ?? body.token ?? url.searchParams.get("token") ?? ""),
+  );
   const memo = String(body.memo ?? url.searchParams.get("memo") ?? "");
   if (!parseAmount(amount)) return { error: "amount must be a positive USD decimal with up to 6 places" };
-  if (tokenRaw && tokenRaw !== "USDC" && tokenRaw !== "USDT") return { error: "token must be USDC or USDT" };
-  return { amount, token: tokenRaw as TokenSymbol | "", memo };
+  if ("error" in tokens) return tokens;
+  return { amount, tokens, memo };
 }
 
 export function addressFromPath(pathname: string) {
