@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 function wantsCheckout(request: NextRequest) {
+  if (request.headers.get("sec-fetch-mode")) return true;
   if (request.headers.get("rsc") === "1" || request.headers.get("next-router-prefetch")) return true;
   const accept = request.headers.get("accept") || "";
   return accept.includes("text/html") || accept.includes("text/x-component");

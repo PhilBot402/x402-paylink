@@ -3,11 +3,10 @@
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { Check, Copy } from "lucide-react";
+import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { erc20Abi, formatUnits } from "viem";
 import {
-  useConnect,
   useConnection,
-  useConnectors,
   useDisconnect,
   usePublicClient,
   useReadContract,
@@ -127,14 +126,12 @@ export function PayForm() {
   const [walletName, setWalletName] = useState("");
   const [solAccount, setSolAccount] = useState<UiWalletAccount | null>(null);
   const [copied, setCopied] = useState("");
-  const [pickBase, setPickBase] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [injectedEvm, setInjectedEvm] = useState(false);
   const [injectedSol, setInjectedSol] = useState(false);
 
   const { address: evmAddress, isConnected, chainId } = useConnection();
-  const connectors = useConnectors();
-  const { connectAsync, isPending: connectingBase } = useConnect();
+  const { openConnectModal } = useConnectModal();
   const { disconnect: disconnectBase } = useDisconnect();
   const { switchChainAsync } = useSwitchChain();
   const { data: walletClient } = useWalletClient();
@@ -206,21 +203,6 @@ export function PayForm() {
     await navigator.clipboard.writeText(value);
     setCopied(value);
     window.setTimeout(() => setCopied(""), 1200);
-  }
-
-  async function connectBase(connector = connectors.find((item) => item.id === "coinbaseWalletSDK")) {
-    if (!connector) throw new Error("Coinbase Wallet unavailable");
-    await connectAsync({ connector, chainId: 8453 });
-    setPickBase(false);
-  }
-
-  async function onConnectBase() {
-    setError("");
-    if (hasInjectedEvm()) {
-      setPickBase(true);
-      return;
-    }
-    await connectBase();
   }
 
   async function pay() {
@@ -306,10 +288,6 @@ export function PayForm() {
   }
 
   const connected = network === "base" ? isConnected : Boolean(solConnected);
-  const baseChoices = connectors.filter((connector) => {
-    if (connector.id === "coinbaseWalletSDK" || connector.id === "walletConnect") return true;
-    return injectedEvm && (connector.type === "injected" || connector.id === "injected");
-  });
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 py-10">
@@ -352,7 +330,6 @@ export function PayForm() {
                 onClick={() => {
                   setNetwork(item);
                   setError("");
-                  setPickBase(false);
                 }}
                 className={cn(
                   "inline-flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm",
@@ -410,28 +387,13 @@ export function PayForm() {
             />
           ) : (
             <div className="grid gap-2">
-              {pickBase ? (
-                baseChoices.map((connector) => (
-                  <button
-                    key={connector.uid}
-                    type="button"
-                    disabled={connectingBase}
-                    onClick={() => connectBase(connector).catch((err) => setError(err instanceof Error ? err.message : "Connect failed"))}
-                    className="rounded-xl bg-base px-3 py-2.5 text-sm text-white disabled:opacity-40"
-                  >
-                    {connector.name}
-                  </button>
-                ))
-              ) : (
-                <button
-                  type="button"
-                  disabled={connectingBase}
-                  onClick={() => onConnectBase().catch((err) => setError(err instanceof Error ? err.message : "Connect failed"))}
-                  className="rounded-xl bg-base px-3 py-2.5 text-sm text-white disabled:opacity-40"
-                >
-                  {connectingBase ? "Connecting…" : "Connect"}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => openConnectModal?.()}
+                className="rounded-xl bg-base px-3 py-2.5 text-sm text-white"
+              >
+                Connect
+              </button>
               {mobile && !injectedEvm && <MobileLinks coinbase phantom />}
             </div>
           )
