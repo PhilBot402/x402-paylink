@@ -4,8 +4,8 @@ import type { HTTPRequestContext, RouteConfig } from "@x402/core/http";
 import type { Price } from "@x402/core/types";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { ExactSvmScheme } from "@x402/svm/exact/server";
-import { declareDiscoveryExtension } from "@x402/extensions/bazaar";
-import { BASE_NETWORK, BASE_USDT, SOLANA_NETWORK, type PayNetwork, type TokenSymbol } from "./tokens";
+import { declareDiscoveryExtension, type BodyDiscoveryExtension } from "@x402/extensions/bazaar";
+import { BASE_NETWORK, BASE_USDT, SOLANA_NETWORK, explorerUrl, type PayNetwork, type TokenSymbol } from "./tokens";
 import { toAtomic, type PayTarget } from "./pay";
 
 function facilitatorClient() {
@@ -55,13 +55,27 @@ function usdtPrice(amount: string, network: PayNetwork): Price {
 }
 
 const discoverySchema = {
+  type: "object",
   properties: {
     amount: { type: "string", description: "USD amount, e.g. 1.50" },
-    token: { type: "string", description: "USDC or USDT" },
-    tokens: { type: "string", description: "USDC,USDT" },
-    memo: { type: "string", description: "Optional memo" },
+    tokens: { type: "string", description: "USDC, USDT, or USDC,USDT" },
+    label: { type: "string", description: "Optional payment label" },
   },
   required: ["amount"],
+};
+
+const receiptSchema = {
+  properties: {
+    ok: { type: "boolean" },
+    txHash: { type: "string" },
+    network: { type: "string" },
+    token: { type: "string" },
+    amount: { type: "string" },
+    payTo: { type: "string" },
+    explorerUrl: { type: "string" },
+    memo: { type: "string" },
+  },
+  required: ["ok", "txHash", "network", "token", "amount", "payTo", "explorerUrl", "memo"],
 };
 
 export function routeConfig(
@@ -93,32 +107,57 @@ export function routeConfig(
       });
     }
   }
-  const discoveryInput = { amount: "1.50", token: tokens.length === 1 ? tokens[0] : "USDC", memo: "invoice-123" };
-  const networks = targets.map((item) => item.network);
+  const discoveryInput = { amount: "1.50", tokens: tokens.join(","), label: "invoice-123" };
+  const payTo = targets[0];
+  const txHash = payTo.network === "base" ? "0xabc123" : "5abc123";
+  const output = {
+    example: {
+      ok: true,
+      txHash,
+      network: payTo.network === "base" ? BASE_NETWORK : SOLANA_NETWORK,
+      token: tokens[0] ?? "USDC",
+      amount: "1.50",
+      payTo: payTo.address,
+      explorerUrl: explorerUrl(payTo.network, txHash),
+      memo: "invoice-123",
+    },
+    schema: receiptSchema,
+  };
+  const pathParams = { [pathKey]: pathValue };
+  const pathParamsSchema = { properties: { [pathKey]: { type: "string" } }, required: [pathKey] };
+  const declared = declareDiscoveryExtension(
+    method === "GET"
+      ? { input: discoveryInput, inputSchema: discoverySchema, pathParams, pathParamsSchema, output }
+      : {
+          input: discoveryInput,
+          inputSchema: discoverySchema,
+          bodyType: "json",
+          pathParams,
+          pathParamsSchema,
+          output,
+        },
+  );
+  if (method === "POST") {
+    const bazaar = declared.bazaar as BodyDiscoveryExtension;
+    bazaar.info.input.queryParams = discoveryInput;
+    bazaar.schema.properties.input.properties.queryParams = {
+      type: "object",
+      properties: discoverySchema.properties,
+      required: discoverySchema.required,
+    };
+  }
   return {
     accepts,
     resource,
-    description: `Non-custodial ${networks.join("+")} USDC/USDT paylink`,
+    description: "Non-custodial x402 paylink for USDC and USDT on Base and Solana",
     mimeType: "application/json",
-    serviceName: "x402-paylink",
-    tags: ["paylink", ...networks, "usdc", "usdt"],
+    serviceName: "x402 Paylink",
+    tags: ["checkout", "links", "qr", "invoicing", "transfers"],
     extensions: {
-      ...declareDiscoveryExtension(
-        method === "GET"
-          ? {
-              input: discoveryInput,
-              inputSchema: discoverySchema,
-              pathParams: { [pathKey]: pathValue },
-              pathParamsSchema: { properties: { [pathKey]: { type: "string" } }, required: [pathKey] },
-            }
-          : {
-              input: discoveryInput,
-              inputSchema: discoverySchema,
-              bodyType: "json",
-              pathParams: { [pathKey]: pathValue },
-              pathParamsSchema: { properties: { [pathKey]: { type: "string" } }, required: [pathKey] },
-            },
-      ),
+      bazaar: {
+        ...declared.bazaar,
+        routeTemplate: new URL(resource).pathname.replace(pathValue, `:${pathKey}`),
+      },
     },
   };
 }

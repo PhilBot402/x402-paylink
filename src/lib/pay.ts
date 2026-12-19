@@ -82,7 +82,7 @@ export async function readPayParams(request: Request): Promise<PayParams | { err
   const tokens = parseTokens(
     String(body.tokens ?? url.searchParams.get("tokens") ?? body.token ?? url.searchParams.get("token") ?? ""),
   );
-  const memo = String(body.memo ?? url.searchParams.get("memo") ?? "");
+  const memo = String(body.memo ?? body.label ?? url.searchParams.get("memo") ?? url.searchParams.get("label") ?? "");
   if (!parseAmount(amount)) return { error: "amount must be a positive USD decimal with up to 6 places" };
   if ("error" in tokens) return tokens;
   return { amount, tokens, memo };
