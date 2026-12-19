@@ -1,2 +1,28 @@
-# x402-paylink
-Non-custodial x402 v2 paylinks &amp; QR codes for USDC/USDT on Base and Solana
+# x402 Paylink
+
+Non-custodial x402 v2 paylinks and QR codes for USDC and USDT on Base and Solana.
+
+## App
+
+- `/` creates a stateless paylink and QR code
+- `/pay` pays a paylink with a connected wallet
+- `GET|POST /api/pay/base/[address]` and `GET|POST /api/pay/solana/[address]` are the agent APIs
+
+## Develop
+
+```bash
+pnpm install
+pnpm dev
+```
+
+Copy `.env.example` and set facilitator credentials as needed. Without CDP keys the app uses `https://facilitator.payai.network`.
+
+## Agent API
+
+```bash
+curl -X POST "$SITE/api/pay/base/0xYourAddress" \
+  -H "content-type: application/json" \
+  -d '{"amount":"1.50","token":"USDC","memo":"invoice-123"}'
+```
+
+Unpaid requests return x402 v2 `402` with `PAYMENT-REQUIRED`. Pay with `PAYMENT-SIGNATURE`. Settled responses include `PAYMENT-RESPONSE`.
