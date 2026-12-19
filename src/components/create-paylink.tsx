@@ -1,187 +1,250 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { isAddress } from "viem";
 import QRCode from "qrcode";
-import { Check, Copy, Download, ExternalLink } from "lucide-react";
+import { Check, Copy, Download, Minus, Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
-import type { TokenSymbol } from "@/lib/tokens";
+import { detectNetwork, encodeTargets, parseAmount, type PayTarget } from "@/lib/pay";
+import type { PayNetwork, TokenSymbol } from "@/lib/tokens";
+import { ChainIcon, TokenIcon } from "./icons";
 
-function isSolanaAddress(value: string) {
-  return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
-}
-
-function isAmount(value: string) {
-  return /^\d+(\.\d{1,6})?$/.test(value) && Number(value) > 0;
+function shortAddr(value: string) {
+  return `${value.slice(0, 6)}…${value.slice(-4)}`;
 }
 
 export function CreatePaylink() {
-  const [baseAddr, setBaseAddr] = useState("");
-  const [solanaAddr, setSolanaAddr] = useState("");
+  const [input, setInput] = useState("");
+  const [recipients, setRecipients] = useState<PayTarget[]>([]);
+  const [leaving, setLeaving] = useState<PayNetwork | null>(null);
   const [amount, setAmount] = useState("");
   const [usdc, setUsdc] = useState(true);
   const [usdt, setUsdt] = useState(true);
   const [label, setLabel] = useState("");
   const [qr, setQr] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"link" | "api" | null>(null);
   const [origin, setOrigin] = useState("");
 
   useEffect(() => {
     setOrigin(window.location.origin);
   }, []);
 
+  const detected = detectNetwork(input);
   const tokens = [usdc ? "USDC" : "", usdt ? "USDT" : ""].filter(Boolean) as TokenSymbol[];
-  const baseOk = !baseAddr || isAddress(baseAddr);
-  const solOk = !solanaAddr || isSolanaAddress(solanaAddr);
-  const amountOk = !amount || isAmount(amount);
-  const ready = Boolean((baseAddr && baseOk) || (solanaAddr && solOk)) && tokens.length > 0 && amountOk;
+  const amountOk = !amount || Boolean(parseAmount(amount));
+  const ready = recipients.length > 0 && tokens.length > 0 && amountOk;
+  const targets = encodeTargets(recipients);
 
   const paylink = useMemo(() => {
     if (!ready || !origin) return "";
     const params = new URLSearchParams();
-    if (baseAddr && baseOk) params.set("base", baseAddr);
-    if (solanaAddr && solOk) params.set("solana", solanaAddr);
+    params.set("to", targets);
     if (amount) params.set("amount", amount);
     params.set("tokens", tokens.join(","));
     if (label) params.set("label", label);
     return `${origin}/pay?${params.toString()}`;
-  }, [ready, origin, baseAddr, baseOk, solanaAddr, solOk, amount, tokens, label]);
+  }, [ready, origin, targets, amount, tokens, label]);
+
+  const apiUrl = ready && origin ? `${origin}/api/pay/${targets}` : "";
 
   useEffect(() => {
     if (!paylink) {
       setQr("");
       return;
     }
-    QRCode.toDataURL(paylink, { margin: 1, width: 280 }).then(setQr).catch(() => setQr(""));
+    QRCode.toDataURL(paylink, { margin: 1, width: 320, color: { dark: "#09090b", light: "#ffffff" } })
+      .then(setQr)
+      .catch(() => setQr(""));
   }, [paylink]);
 
-  const agentNetwork = baseAddr && baseOk ? "base" : "solana";
-  const agentAddress = agentNetwork === "base" ? baseAddr : solanaAddr;
-  const agentBody = {
-    amount: amount || "1.50",
-    ...(tokens.length === 1 ? { token: tokens[0] } : {}),
-    ...(label ? { memo: label } : {}),
-  };
+  function addRecipient() {
+    if (!detected) return;
+    setRecipients((current) =>
+      [...current.filter((item) => item.network !== detected), { network: detected, address: input }].sort(
+        (a, b) => Number(a.network !== "base") - Number(b.network !== "base"),
+      ),
+    );
+    setInput("");
+  }
+
+  function removeRecipient(network: PayNetwork) {
+    setLeaving(network);
+    window.setTimeout(() => {
+      setRecipients((current) => current.filter((item) => item.network !== network));
+      setLeaving(null);
+    }, 160);
+  }
+
+  async function copy(value: string, kind: "link" | "api") {
+    await navigator.clipboard.writeText(value);
+    setCopied(kind);
+    window.setTimeout(() => setCopied(null), 1200);
+  }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8">
-      <header className="flex flex-col gap-1">
-        <p className="text-sm font-medium text-base">x402 Paylink</p>
-        <h1 className="text-2xl font-semibold tracking-tight">Create a paylink & QR</h1>
-        <p className="text-sm text-muted">Non-custodial USDC and USDT on Base and Solana.</p>
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8">
+      <header className="flex items-center gap-2">
+        <span className="flex -space-x-1">
+          <ChainIcon network="base" className="h-5 w-5" />
+          <ChainIcon network="solana" className="h-5 w-5" />
+        </span>
+        <h1 className="text-lg font-semibold tracking-tight">x402 Paylink</h1>
       </header>
 
-      <section className="grid gap-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
-        <label className="grid gap-1.5 text-sm">
-          Base address
-          <input
-            value={baseAddr}
-            onChange={(e) => setBaseAddr(e.target.value.trim())}
-            placeholder="0x..."
-            className="rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none focus:border-base"
-          />
-          {!baseOk && <span className="text-xs text-red-600">Enter a valid Base address</span>}
-        </label>
-        <label className="grid gap-1.5 text-sm">
-          Solana address
-          <input
-            value={solanaAddr}
-            onChange={(e) => setSolanaAddr(e.target.value.trim())}
-            placeholder="Base58 address"
-            className="rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none focus:border-solana"
-          />
-          {!solOk && <span className="text-xs text-red-600">Enter a valid Solana address</span>}
-        </label>
-        <label className="grid gap-1.5 text-sm">
-          Fixed USD amount
-          <input
-            value={amount}
-            onChange={(e) => setAmount(e.target.value.trim())}
-            placeholder="Leave blank for custom amount"
-            className="rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none focus:border-zinc-400"
-          />
-          {!amountOk && <span className="text-xs text-red-600">Enter a positive USD amount with up to 6 decimals</span>}
-        </label>
-        <div className="flex gap-4 text-sm">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={usdc} onChange={(e) => setUsdc(e.target.checked)} />
-            USDC
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={usdt} onChange={(e) => setUsdt(e.target.checked)} />
-            USDT
-          </label>
-        </div>
-        <label className="grid gap-1.5 text-sm">
-          Label / memo
-          <input
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder="Optional"
-            className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-zinc-400"
-          />
-        </label>
-      </section>
-
-      <section className="grid min-w-0 gap-4 overflow-hidden rounded-2xl border border-border bg-card p-4 sm:p-5">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-medium">Paylink</h2>
-          {paylink && (
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  await navigator.clipboard.writeText(paylink);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1200);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs"
-              >
-                {copied ? <Check size={14} /> : <Copy size={14} />}
-                {copied ? "Copied" : "Copy"}
-              </button>
-              <a
-                href={paylink}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg bg-base px-2.5 py-1.5 text-xs text-white"
-              >
-                Open <ExternalLink size={14} />
-              </a>
-            </div>
-          )}
-        </div>
-        <p className={cn("break-all font-mono text-xs", paylink ? "text-foreground" : "text-muted")}>
-          {paylink ||
-            (tokens.length === 0
-              ? "Select USDC and/or USDT to generate a paylink."
-              : "Add at least one valid address to generate a paylink.")}
-        </p>
-        {qr && (
-          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-            <img src={qr} alt="Paylink QR code" className="h-44 w-44 rounded-xl border border-border bg-white p-2" />
-            <a
-              href={qr}
-              download="x402-paylink.png"
-              className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-sm"
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-border bg-card p-4">
+          <div className="flex min-w-0 gap-2">
+            <div
+              className={cn(
+                "flex min-w-0 flex-1 items-center rounded-xl border border-border bg-background focus-within:border-zinc-500",
+                input && !detected ? "border-red-500/70" : "",
+              )}
             >
-              <Download size={16} /> Download PNG
+              {detected ? (
+                <span className="pl-3">
+                  <ChainIcon network={detected} />
+                </span>
+              ) : null}
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value.trim())}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") addRecipient();
+                }}
+                placeholder="0x… or Solana"
+                className="min-w-0 flex-1 bg-transparent px-3 py-2.5 font-mono text-sm outline-none"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={addRecipient}
+              disabled={!detected}
+              aria-label="Add recipient"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-zinc-950 disabled:opacity-30"
+            >
+              <Plus size={18} />
+            </button>
+          </div>
+
+          {recipients.length > 0 && (
+            <ul className="grid gap-2">
+              {recipients.map((item) => (
+                <li
+                  key={item.network}
+                  className={cn(
+                    "chip-in flex items-center gap-2 rounded-xl border border-border bg-background px-3 py-2 transition-all duration-150",
+                    leaving === item.network ? "translate-y-1 opacity-0" : "opacity-100",
+                  )}
+                >
+                  <ChainIcon network={item.network} />
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{shortAddr(item.address)}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeRecipient(item.network)}
+                    aria-label="Remove recipient"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-zinc-800 hover:text-foreground"
+                  >
+                    <Minus size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="flex min-w-0 gap-2">
+            {(["USDC", "USDT"] as const).map((token) => {
+              const checked = token === "USDC" ? usdc : usdt;
+              return (
+                <label
+                  key={token}
+                  className={cn(
+                    "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm",
+                    checked ? "border-zinc-600 bg-zinc-800/80" : "border-border text-muted",
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => (token === "USDC" ? setUsdc(e.target.checked) : setUsdt(e.target.checked))}
+                    className="accent-zinc-100"
+                  />
+                  <TokenIcon token={token} />
+                  {token}
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="grid min-w-0 grid-cols-2 gap-2">
+            <input
+              value={amount}
+              onChange={(e) => setAmount(e.target.value.trim())}
+              placeholder="Amount"
+              inputMode="decimal"
+              className={cn(
+                "min-w-0 w-full rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm outline-none focus:border-zinc-500",
+                !amountOk ? "border-red-500/70" : "",
+              )}
+            />
+            <input
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder="Label"
+              className="min-w-0 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm outline-none focus:border-zinc-500"
+            />
+          </div>
+        </section>
+
+        <section className="grid min-w-0 content-start gap-4 overflow-hidden rounded-2xl border border-border bg-card p-4">
+          <div className="flex min-h-56 items-center justify-center rounded-xl bg-white p-3">
+            {qr ? (
+              <img src={qr} alt="Paylink QR" className="h-52 w-52" />
+            ) : (
+              <div className="h-52 w-52 rounded-lg bg-zinc-100" />
+            )}
+          </div>
+          <p className={cn("break-all font-mono text-xs", paylink ? "text-foreground" : "text-muted")}>
+            {paylink || "—"}
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={!paylink}
+              onClick={() => copy(paylink, "link")}
+              aria-label="Copy paylink"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border disabled:opacity-30"
+            >
+              {copied === "link" ? <Check size={16} /> : <Copy size={16} />}
+            </button>
+            <a
+              href={qr || undefined}
+              download="x402-paylink.png"
+              aria-label="Download QR"
+              className={cn(
+                "inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border",
+                !qr ? "pointer-events-none opacity-30" : "",
+              )}
+            >
+              <Download size={16} />
             </a>
           </div>
-        )}
-        {ready && agentAddress && (
-          <details className="rounded-xl border border-border p-3">
-            <summary className="cursor-pointer text-sm font-medium">Agent API</summary>
-            <pre className="mt-3 max-w-full overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-muted">
-              {`POST ${origin}/api/pay/${agentNetwork}/${agentAddress}\n${JSON.stringify(
-                { ...agentBody, amount: amount || "<amount>" },
-                null,
-                2,
-              )}`}
-            </pre>
-          </details>
-        )}
-      </section>
+          {apiUrl && (
+            <details className="rounded-xl border border-border px-3 py-2">
+              <summary className="cursor-pointer text-xs text-muted">Agent API</summary>
+              <div className="mt-2 flex items-start gap-2">
+                <p className="min-w-0 flex-1 break-all font-mono text-xs">{apiUrl}</p>
+                <button
+                  type="button"
+                  onClick={() => copy(apiUrl, "api")}
+                  aria-label="Copy API"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border"
+                >
+                  {copied === "api" ? <Check size={14} /> : <Copy size={14} />}
+                </button>
+              </div>
+            </details>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

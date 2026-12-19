@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { isAddress, erc20Abi, formatUnits } from "viem";
+import { erc20Abi, formatUnits } from "viem";
 import {
   useConnect,
   useConnection,
@@ -20,6 +20,7 @@ import { ExactEvmScheme, createPermit2ApprovalTx, getPermit2AllowanceReadParams,
 import { ExactSvmScheme } from "@x402/svm";
 import { decodePaymentResponseHeader } from "@x402/core/http";
 import { cn } from "@/lib/cn";
+import { detectNetwork, encodeTargets, parseAmount, parseTargets, type PayTarget } from "@/lib/pay";
 import { isSolanaWallet, solanaSigner } from "@/lib/solana-wallet";
 import {
   BASE_NETWORK,
@@ -31,6 +32,7 @@ import {
   type PayNetwork,
   type TokenSymbol,
 } from "@/lib/tokens";
+import { ChainIcon, TokenIcon } from "./icons";
 
 type Receipt = {
   ok: true;
@@ -43,10 +45,6 @@ type Receipt = {
   memo: string;
 };
 
-function isAmount(value: string) {
-  return /^\d+(\.\d{1,6})?$/.test(value) && Number(value) > 0;
-}
-
 function parseTokens(value: string | null): TokenSymbol[] {
   const tokens = (value || "USDC,USDT")
     .split(",")
@@ -55,21 +53,35 @@ function parseTokens(value: string | null): TokenSymbol[] {
   return tokens.length ? tokens : ["USDC", "USDT"];
 }
 
-export function PayForm() {
-  const search = useSearchParams();
+function targetsFromSearch(search: URLSearchParams): PayTarget[] {
+  const to = search.get("to");
+  if (to) {
+    const parsed = parseTargets(to);
+    return "error" in parsed ? [] : parsed;
+  }
+  const targets: PayTarget[] = [];
   const baseAddr = search.get("base") || "";
   const solanaAddr = search.get("solana") || "";
+  if (detectNetwork(baseAddr) === "base") targets.push({ network: "base", address: baseAddr });
+  if (detectNetwork(solanaAddr) === "solana") targets.push({ network: "solana", address: solanaAddr });
+  return targets;
+}
+
+function shortAddr(value: string) {
+  return `${value.slice(0, 6)}…${value.slice(-4)}`;
+}
+
+export function PayForm() {
+  const search = useSearchParams();
+  const recipients = targetsFromSearch(search);
+  const networks = recipients.map((item) => item.network);
   const fixedAmount = search.get("amount") || "";
   const label = search.get("label") || search.get("memo") || "";
   const tokens = parseTokens(search.get("tokens"));
-  const networks = [
-    baseAddr && isAddress(baseAddr) ? "base" : null,
-    solanaAddr && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(solanaAddr) ? "solana" : null,
-  ].filter(Boolean) as PayNetwork[];
 
   const [network, setNetwork] = useState<PayNetwork>(networks[0] || "base");
   const [token, setToken] = useState<TokenSymbol>(tokens[0] || "USDC");
-  const [amount, setAmount] = useState(isAmount(fixedAmount) ? fixedAmount : "");
+  const [amount, setAmount] = useState(parseAmount(fixedAmount) ? fixedAmount : "");
   const [status, setStatus] = useState<"idle" | "signing" | "settling" | "settled" | "error">("idle");
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<Receipt | null>(null);
@@ -86,8 +98,8 @@ export function PayForm() {
   const wallets = useWallets().filter(isSolanaWallet);
   const selectedWallet = wallets.find((wallet) => wallet.name === walletName) || wallets[0];
 
-  const payTo = network === "base" ? baseAddr : solanaAddr;
-  const endpoint = `/api/pay/${network}/${payTo}`;
+  const endpoint = `/api/pay/${encodeTargets(recipients)}`;
+  const amountLocked = Boolean(parseAmount(fixedAmount));
 
   const { data: evmBalance } = useReadContract({
     address: tokenAddress("base", token) as `0x${string}`,
@@ -128,12 +140,6 @@ export function PayForm() {
       .catch(() => setSolBalance(""));
   }, [network, solAccount, token]);
 
-  const curl = useMemo(() => {
-    const origin = typeof window === "undefined" ? "" : window.location.origin;
-    const body = JSON.stringify({ amount: amount || "1.50", token, ...(label ? { memo: label } : {}) });
-    return `curl -X POST ${origin}${endpoint} -H 'content-type: application/json' -d '${body}'`;
-  }, [amount, endpoint, label, token]);
-
   async function connectBase() {
     const connector = connectors[0];
     if (!connector) throw new Error("No EVM wallet found");
@@ -143,8 +149,8 @@ export function PayForm() {
   async function pay() {
     setError("");
     setReceipt(null);
-    if (!isAmount(amount)) {
-      setError("Enter a positive USD amount with up to 6 decimals");
+    if (!parseAmount(amount)) {
+      setError("Enter an amount");
       return;
     }
     try {
@@ -215,22 +221,38 @@ export function PayForm() {
 
   if (!networks.length) {
     return (
-      <div className="mx-auto flex w-full max-w-lg flex-col gap-2 px-4 py-8">
-        <h1 className="text-2xl font-semibold tracking-tight">Pay</h1>
-        <p className="text-sm text-muted">This paylink is missing a valid Base or Solana address.</p>
+      <div className="mx-auto flex w-full max-w-md flex-col gap-2 px-4 py-16 text-center">
+        <p className="text-sm text-muted">Invalid paylink</p>
       </div>
     );
   }
 
+  const connected = network === "base" ? isConnected : Boolean(solAccount || selectedWallet?.accounts[0]);
+
   return (
-    <div className="mx-auto flex w-full max-w-lg flex-col gap-5 px-4 py-8">
-      <header className="flex flex-col gap-1">
-        <p className="text-sm font-medium text-base">x402 Paylink</p>
-        <h1 className="text-2xl font-semibold tracking-tight">{label || "Pay"}</h1>
-        <p className="break-all font-mono text-xs text-muted">{payTo}</p>
+    <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 py-10">
+      <header className="flex items-center justify-between gap-3">
+        <span className="flex -space-x-1">
+          {recipients.map((item) => (
+            <ChainIcon key={item.network} network={item.network} className="h-5 w-5" />
+          ))}
+        </span>
+        {label && <p className="truncate text-sm text-muted">{label}</p>}
       </header>
 
       <section className="grid gap-4 rounded-2xl border border-border bg-card p-4">
+        <div className="flex flex-wrap gap-2">
+          {recipients.map((item) => (
+            <span
+              key={item.network}
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 font-mono text-xs"
+            >
+              <ChainIcon network={item.network} className="h-3.5 w-3.5" />
+              {shortAddr(item.address)}
+            </span>
+          ))}
+        </div>
+
         {networks.length > 1 && (
           <div className="grid grid-cols-2 gap-2">
             {networks.map((item) => (
@@ -242,19 +264,17 @@ export function PayForm() {
                   setError("");
                 }}
                 className={cn(
-                  "rounded-lg border px-3 py-2 text-sm capitalize",
-                  network === item
-                    ? item === "base"
-                      ? "border-base bg-base text-white"
-                      : "border-solana bg-solana text-zinc-950"
-                    : "border-border",
+                  "inline-flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm",
+                  network === item ? "border-zinc-500 bg-zinc-800" : "border-border text-muted",
                 )}
               >
-                {item}
+                <ChainIcon network={item} />
+                {item === "base" ? "Base" : "Solana"}
               </button>
             ))}
           </div>
         )}
+
         <div className="flex gap-2">
           {tokens.map((item) => (
             <button
@@ -265,43 +285,45 @@ export function PayForm() {
                 setError("");
               }}
               className={cn(
-                "rounded-lg border px-3 py-2 text-sm",
-                token === item ? "border-zinc-900 bg-zinc-900 text-white" : "border-border",
+                "inline-flex flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm",
+                token === item ? "border-zinc-500 bg-zinc-800" : "border-border text-muted",
               )}
             >
+              <TokenIcon token={item} />
               {item}
             </button>
           ))}
         </div>
-        <label className="grid gap-1.5 text-sm">
-          Amount (USD)
-          <input
-            value={amount}
-            onChange={(e) => setAmount(e.target.value.trim())}
-            disabled={isAmount(fixedAmount)}
-            className="rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none disabled:text-muted"
-          />
-        </label>
+
+        <div className="py-2 text-center">
+          {amountLocked ? (
+            <p className="font-mono text-4xl tracking-tight">${fixedAmount}</p>
+          ) : (
+            <input
+              value={amount}
+              onChange={(e) => setAmount(e.target.value.trim())}
+              placeholder="0.00"
+              inputMode="decimal"
+              className="w-full bg-transparent text-center font-mono text-4xl tracking-tight outline-none placeholder:text-zinc-700"
+            />
+          )}
+        </div>
 
         {network === "base" ? (
-          <div className="grid gap-2">
-            {isConnected ? (
-              <p className="font-mono text-xs">
-                {evmAddress}
-                {evmBalance !== undefined ? ` · ${formatUnits(evmBalance, 6)} ${token}` : ""}
-              </p>
-            ) : (
-              <button
-                type="button"
-                onClick={() =>
-                  connectBase().catch(() => setError("No Base wallet found. Install a browser wallet and try again."))
-                }
-                className="rounded-lg bg-base px-3 py-2 text-sm text-white"
-              >
-                Connect Base wallet
-              </button>
-            )}
-          </div>
+          isConnected ? (
+            <p className="truncate text-center font-mono text-xs text-muted">
+              {evmAddress}
+              {evmBalance !== undefined ? ` · ${formatUnits(evmBalance, 6)} ${token}` : ""}
+            </p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => connectBase().catch(() => setError("No Base wallet found"))}
+              className="rounded-xl bg-base px-3 py-2.5 text-sm text-white"
+            >
+              Connect
+            </button>
+          )
         ) : (
           <SolanaConnect
             wallets={wallets}
@@ -317,29 +339,24 @@ export function PayForm() {
         <button
           type="button"
           onClick={pay}
-          disabled={status === "signing" || status === "settling"}
+          disabled={!connected || status === "signing" || status === "settling"}
           className={cn(
-            "rounded-lg px-3 py-2.5 text-sm text-white disabled:opacity-60",
-            network === "base" ? "bg-base" : "bg-emerald-600",
+            "rounded-xl px-3 py-3 text-sm font-medium text-white disabled:opacity-40",
+            network === "base" ? "bg-base" : "bg-emerald-500 text-zinc-950",
           )}
         >
-          {status === "signing" ? "Signing…" : status === "settling" ? "Settling…" : `Pay ${isAmount(amount) ? amount : ""} ${token}`}
+          {status === "signing" ? "Signing…" : status === "settling" ? "Settling…" : "Pay"}
         </button>
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p className="text-center text-sm text-red-400">{error}</p>}
         {receipt && (
-          <div className="rounded-xl border border-border p-3 text-sm">
-            <p className="font-medium">Settled</p>
+          <div className="grid gap-1 rounded-xl border border-border bg-background p-3 text-center">
+            <p className="text-sm">Settled</p>
             <a href={receipt.explorerUrl} target="_blank" rel="noreferrer" className="break-all font-mono text-xs text-base">
               {receipt.txHash}
             </a>
           </div>
         )}
       </section>
-
-      <details className="rounded-2xl border border-border bg-card p-4">
-        <summary className="cursor-pointer text-sm font-medium">Pay via Agent API</summary>
-        <pre className="mt-3 max-w-full overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-muted">{curl}</pre>
-      </details>
     </div>
   );
 }
@@ -361,7 +378,7 @@ function SolanaConnect({
   onWallet: (name: string) => void;
   onAccount: (account: UiWalletAccount | null) => void;
 }) {
-  if (!selected) return <p className="text-sm text-muted">No Solana wallet detected.</p>;
+  if (!selected) return <p className="text-center text-sm text-muted">No Solana wallet</p>;
   return (
     <SolanaConnectButton
       wallets={wallets}
@@ -403,7 +420,7 @@ function SolanaConnectButton({
             onWallet(e.target.value);
             onAccount(null);
           }}
-          className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
+          className="rounded-xl border border-border bg-background px-3 py-2 text-sm"
         >
           {wallets.map((wallet) => (
             <option key={wallet.name}>{wallet.name}</option>
@@ -411,7 +428,7 @@ function SolanaConnectButton({
         </select>
       )}
       {connected ? (
-        <p className="font-mono text-xs">
+        <p className="truncate text-center font-mono text-xs text-muted">
           {connected.address}
           {balance ? ` · ${balance} ${token}` : ""}
         </p>
@@ -420,9 +437,9 @@ function SolanaConnectButton({
           type="button"
           disabled={connecting}
           onClick={() => connect().then((accounts) => onAccount(accounts[0] || null))}
-          className="rounded-lg bg-emerald-600 px-3 py-2 text-sm text-white"
+          className="rounded-xl bg-emerald-500 px-3 py-2.5 text-sm text-zinc-950"
         >
-          {connecting ? "Connecting…" : `Connect ${selected.name}`}
+          {connecting ? "Connecting…" : "Connect"}
         </button>
       )}
     </div>

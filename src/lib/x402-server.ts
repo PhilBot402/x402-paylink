@@ -5,8 +5,8 @@ import type { Price } from "@x402/core/types";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { ExactSvmScheme } from "@x402/svm/exact/server";
 import { declareDiscoveryExtension } from "@x402/extensions/bazaar";
-import { BASE_NETWORK, BASE_USDT, SOLANA_NETWORK, type PayNetwork } from "./tokens";
-import { addressFromPath, toAtomic } from "./pay";
+import { BASE_NETWORK, BASE_USDT, SOLANA_NETWORK, type PayNetwork, type TokenSymbol } from "./tokens";
+import { toAtomic, type PayTarget } from "./pay";
 
 function facilitatorClient() {
   if (process.env.FACILITATOR_URL) {
@@ -31,16 +31,14 @@ function queryValue(value: string | string[] | undefined) {
   return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
 }
 
-async function paramsFromContext(context: HTTPRequestContext) {
+async function amountFromContext(context: HTTPRequestContext) {
   const adapter = context.adapter;
   let body: Record<string, unknown> = {};
   if (adapter.getMethod() === "POST" && adapter.getBody) {
     const parsed = await adapter.getBody();
     if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
   }
-  const amount = String(body.amount ?? queryValue(adapter.getQueryParam?.("amount")));
-  const token = String(body.token ?? queryValue(adapter.getQueryParam?.("token"))).toUpperCase();
-  return { amount, token };
+  return String(body.amount ?? queryValue(adapter.getQueryParam?.("amount")));
 }
 
 function usdcPrice(amount: string, network: PayNetwork): Price {
@@ -60,61 +58,65 @@ const discoverySchema = {
   properties: {
     amount: { type: "string", description: "USD amount, e.g. 1.50" },
     token: { type: "string", description: "USDC or USDT" },
+    tokens: { type: "string", description: "USDC,USDT" },
     memo: { type: "string", description: "Optional memo" },
   },
   required: ["amount"],
 };
 
 export function routeConfig(
-  network: PayNetwork,
   method: "GET" | "POST",
-  token: string,
+  tokens: TokenSymbol[],
   resource: string,
-  address: string,
+  targets: PayTarget[],
+  pathKey: string,
+  pathValue: string,
 ): RouteConfig {
-  const chain = network === "base" ? BASE_NETWORK : SOLANA_NETWORK;
-  const payTo = (context: HTTPRequestContext) => addressFromPath(context.adapter.getPath());
   const accepts = [];
-  if (!token || token === "USDC") {
-    accepts.push({
-      scheme: "exact",
-      network: chain,
-      payTo,
-      price: async (context: HTTPRequestContext) => usdcPrice((await paramsFromContext(context)).amount, network),
-    });
+  for (const target of targets) {
+    const chain = target.network === "base" ? BASE_NETWORK : SOLANA_NETWORK;
+    if (tokens.includes("USDC")) {
+      accepts.push({
+        scheme: "exact",
+        network: chain,
+        payTo: target.address,
+        price: async (context: HTTPRequestContext) => usdcPrice(await amountFromContext(context), target.network),
+      });
+    }
+    if (tokens.includes("USDT")) {
+      accepts.push({
+        scheme: "exact",
+        network: chain,
+        payTo: target.address,
+        price: async (context: HTTPRequestContext) => usdtPrice(await amountFromContext(context), target.network),
+        extra: target.network === "base" ? { assetTransferMethod: "permit2", name: "USDT" } : undefined,
+      });
+    }
   }
-  if (!token || token === "USDT") {
-    accepts.push({
-      scheme: "exact",
-      network: chain,
-      payTo,
-      price: async (context: HTTPRequestContext) => usdtPrice((await paramsFromContext(context)).amount, network),
-      extra: network === "base" ? { assetTransferMethod: "permit2", name: "USDT" } : undefined,
-    });
-  }
-  const discoveryInput = { amount: "1.50", token: token || "USDC", memo: "invoice-123" };
+  const discoveryInput = { amount: "1.50", token: tokens.length === 1 ? tokens[0] : "USDC", memo: "invoice-123" };
+  const networks = targets.map((item) => item.network);
   return {
     accepts,
     resource,
-    description: `Non-custodial ${network} USDC/USDT paylink`,
+    description: `Non-custodial ${networks.join("+")} USDC/USDT paylink`,
     mimeType: "application/json",
     serviceName: "x402-paylink",
-    tags: ["paylink", network, "usdc", "usdt"],
+    tags: ["paylink", ...networks, "usdc", "usdt"],
     extensions: {
       ...declareDiscoveryExtension(
         method === "GET"
           ? {
               input: discoveryInput,
               inputSchema: discoverySchema,
-              pathParams: { address },
-              pathParamsSchema: { properties: { address: { type: "string" } }, required: ["address"] },
+              pathParams: { [pathKey]: pathValue },
+              pathParamsSchema: { properties: { [pathKey]: { type: "string" } }, required: [pathKey] },
             }
           : {
               input: discoveryInput,
               inputSchema: discoverySchema,
               bodyType: "json",
-              pathParams: { address },
-              pathParamsSchema: { properties: { address: { type: "string" } }, required: ["address"] },
+              pathParams: { [pathKey]: pathValue },
+              pathParamsSchema: { properties: { [pathKey]: { type: "string" } }, required: [pathKey] },
             },
       ),
     },

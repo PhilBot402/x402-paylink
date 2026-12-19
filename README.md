@@ -6,7 +6,8 @@ Non-custodial x402 v2 paylinks and QR codes for USDC and USDT on Base and Solana
 
 - `/` creates a stateless paylink and QR code
 - `/pay` pays a paylink with a connected wallet
-- `GET|POST /api/pay/base/[address]` and `GET|POST /api/pay/solana/[address]` are the agent APIs
+- `GET|POST /api/pay/[targets]` is the unified agent API (`0x…`, Solana pubkey, or `0x…+Solana…`)
+- `GET|POST /api/pay/base/[address]` and `GET|POST /api/pay/solana/[address]` remain available
 
 ## Develop
 
@@ -20,9 +21,9 @@ Copy `.env.example` and set facilitator credentials as needed. Without CDP keys 
 ## Agent API
 
 ```bash
-curl -X POST "$SITE/api/pay/base/0xYourAddress" \
+curl -X POST "$SITE/api/pay/0xYourBase+YourSolana" \
   -H "content-type: application/json" \
-  -d '{"amount":"1.50","token":"USDC","memo":"invoice-123"}'
+  -d '{"amount":"1.50","tokens":"USDC,USDT","memo":"invoice-123"}'
 ```
 
 Unpaid requests return x402 v2 `402` with `PAYMENT-REQUIRED`. Pay with `PAYMENT-SIGNATURE`. Settled responses include `PAYMENT-RESPONSE`.
