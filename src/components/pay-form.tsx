@@ -292,7 +292,7 @@ export function PayForm() {
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 py-10">
       <header className="flex items-center justify-between gap-3">
-        <span className="flex -space-x-1">
+        <span className="flex items-center gap-1.5">
           {recipients.map((item) => (
             <ChainIcon key={item.network} network={item.network} className="h-5 w-5" />
           ))}

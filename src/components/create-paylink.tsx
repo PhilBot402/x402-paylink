@@ -8,7 +8,7 @@ import { detectNetwork, encodeTargets, parseAmount, type PayTarget } from "@/lib
 import type { PayNetwork, TokenSymbol } from "@/lib/tokens";
 import { ChainIcon, TokenIcon } from "./icons";
 
-const PRESETS = ["1", "5", "10", "25", "50", "100"];
+const PRESETS = ["1", "5", "10", "25", "100"];
 
 function shortAddr(value: string) {
   return `${value.slice(0, 6)}…${value.slice(-4)}`;
@@ -35,16 +35,17 @@ export function CreatePaylink() {
 
   const detected = detectNetwork(input);
   const tokens = [usdc ? "USDC" : "", usdt ? "USDT" : ""].filter(Boolean) as TokenSymbol[];
-  const amountOk = Boolean(parseAmount(amount));
+  const decimalAmount = amount.replace(",", ".");
+  const amountOk = Boolean(parseAmount(decimalAmount));
   const ready = recipients.length > 0 && tokens.length > 0 && amountOk;
   const targets = encodeTargets(recipients);
 
   const paylink = useMemo(() => {
     if (!ready || !origin) return "";
-    const query = [`amount=${amount}`, `tokens=${tokens.join(",")}`];
+    const query = [`amount=${decimalAmount}`, `tokens=${tokens.join(",")}`];
     if (label) query.push(`label=${encodeURIComponent(label)}`);
     return `${origin}/pay/${targets}?${query.join("&")}`;
-  }, [ready, origin, targets, amount, tokens, label]);
+  }, [ready, origin, targets, decimalAmount, tokens, label]);
 
   useEffect(() => {
     setRequired("");
@@ -93,7 +94,7 @@ export function CreatePaylink() {
   return (
     <div className="mx-auto flex min-h-full w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8">
       <header className="flex items-center gap-2">
-        <span className="flex -space-x-1">
+        <span className="flex items-center gap-1.5">
           <ChainIcon network="base" className="h-5 w-5" />
           <ChainIcon network="solana" className="h-5 w-5" />
         </span>
@@ -120,7 +121,7 @@ export function CreatePaylink() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") addRecipient();
                 }}
-                placeholder="0x… or Solana"
+                placeholder="Base or Solana address"
                 className="min-w-0 flex-1 bg-transparent px-3 py-2.5 font-mono text-sm outline-none"
               />
             </div>
@@ -168,14 +169,16 @@ export function CreatePaylink() {
                   key={token}
                   className={cn(
                     "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm",
-                    checked ? "border-zinc-600 bg-zinc-800/80" : "border-border text-muted",
+                    checked
+                      ? "border-emerald-500 bg-emerald-500 font-semibold text-zinc-950"
+                      : "border-border text-muted",
                   )}
                 >
                   <input
                     type="checkbox"
                     checked={checked}
                     onChange={(e) => (token === "USDC" ? setUsdc(e.target.checked) : setUsdt(e.target.checked))}
-                    className="accent-zinc-100"
+                    className={checked ? "accent-zinc-950" : "accent-zinc-100"}
                   />
                   <TokenIcon token={token} />
                   {token}
@@ -184,7 +187,7 @@ export function CreatePaylink() {
             })}
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-3 gap-2">
             {PRESETS.map((preset) => (
               <button
                 key={preset}
@@ -194,8 +197,10 @@ export function CreatePaylink() {
                   setAmount(preset);
                 }}
                 className={cn(
-                  "rounded-xl border px-3 py-2 text-sm",
-                  !custom && amount === preset ? "border-zinc-500 bg-zinc-800" : "border-border text-muted",
+                  "h-11 rounded-full border text-sm",
+                  !custom && amount === preset
+                    ? "border-emerald-500 bg-emerald-500 font-semibold text-zinc-950"
+                    : "border-border text-muted",
                 )}
               >
                 ${preset}
@@ -205,8 +210,10 @@ export function CreatePaylink() {
               type="button"
               onClick={() => setCustom(true)}
               className={cn(
-                "rounded-xl border px-3 py-2 text-sm",
-                custom ? "border-zinc-500 bg-zinc-800" : "border-border text-muted",
+                "h-11 rounded-full border text-sm",
+                custom
+                  ? "border-emerald-500 bg-emerald-500 font-semibold text-zinc-950"
+                  : "border-border text-muted",
               )}
             >
               Custom
@@ -215,6 +222,7 @@ export function CreatePaylink() {
 
           {custom && (
             <input
+              type="text"
               value={amount}
               onChange={(e) => setAmount(e.target.value.trim())}
               placeholder="0.00"
@@ -239,7 +247,14 @@ export function CreatePaylink() {
             <div className="flex min-h-56 items-center justify-center rounded-xl bg-white p-3">
               {qr ? <img src={qr} alt="Paylink QR" className="h-52 w-52" /> : <div className="h-52 w-52" />}
             </div>
-            <p className="break-all font-mono text-xs">{paylink}</p>
+            <a
+              href={paylink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="break-all font-mono text-xs hover:text-emerald-400 hover:underline"
+            >
+              {paylink}
+            </a>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
