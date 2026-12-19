@@ -91,20 +91,37 @@ function isMobile() {
   return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
 
-function hasInjectedEvm() {
-  return Boolean(window.ethereum || window.phantom?.ethereum);
-}
-
 function hasInjectedSolana() {
   return Boolean(window.phantom?.solana || window.solflare || window.solana);
 }
 
-function coinbaseDappUrl() {
-  return `https://go.cb-w.com/dapp?cb_url=${encodeURIComponent(window.location.href)}`;
-}
-
 function phantomBrowseUrl() {
   return `https://phantom.app/ul/browse/${encodeURIComponent(window.location.href)}?ref=${encodeURIComponent(window.location.origin)}`;
+}
+
+function friendlyError(err: unknown, fallback = "Something went wrong. Please try again.") {
+  console.error(err);
+  let code: unknown;
+  let text = "";
+  let current: unknown = err;
+  for (let i = 0; current && i < 4; i++) {
+    if (typeof current === "string") {
+      text += ` ${current}`;
+      break;
+    }
+    if (typeof current !== "object") break;
+    const item = current as Record<string, unknown>;
+    if (item.code != null) code = item.code;
+    text += ` ${item.message ?? ""} ${item.shortMessage ?? ""} ${item.details ?? ""} ${item.name ?? ""}`;
+    current = item.cause;
+  }
+  const lower = text.toLowerCase();
+  if (code === 4001 || code === "4001" || /reject|denied|cancel/.test(lower)) return "Cancelled";
+  if (/insufficient|exceeds balance/.test(lower)) return "Insufficient balance";
+  if (code === 4902 || /switch.*chain|chain mismatch|wrong network|unsupported chain|unrecognized chain/.test(lower)) {
+    return "Please switch to Base in your wallet";
+  }
+  return fallback;
 }
 
 export function PayForm() {
@@ -127,7 +144,6 @@ export function PayForm() {
   const [solAccount, setSolAccount] = useState<UiWalletAccount | null>(null);
   const [copied, setCopied] = useState("");
   const [mobile, setMobile] = useState(false);
-  const [injectedEvm, setInjectedEvm] = useState(false);
   const [injectedSol, setInjectedSol] = useState(false);
 
   const { address: evmAddress, isConnected, chainId } = useConnection();
@@ -162,7 +178,6 @@ export function PayForm() {
   useEffect(() => {
     const sync = () => {
       setMobile(isMobile());
-      setInjectedEvm(hasInjectedEvm());
       setInjectedSol(hasInjectedSolana());
     };
     sync();
@@ -274,7 +289,7 @@ export function PayForm() {
       setStatus("settled");
     } catch (err) {
       setStatus("error");
-      setError(err instanceof Error ? err.message : "Payment failed");
+      setError(friendlyError(err));
     }
   }
 
@@ -386,16 +401,13 @@ export function PayForm() {
               onDisconnect={() => disconnectBase()}
             />
           ) : (
-            <div className="grid gap-2">
-              <button
-                type="button"
-                onClick={() => openConnectModal?.()}
-                className="rounded-xl bg-base px-3 py-2.5 text-sm text-white"
-              >
-                Connect
-              </button>
-              {mobile && !injectedEvm && <MobileLinks coinbase phantom />}
-            </div>
+            <button
+              type="button"
+              onClick={() => openConnectModal?.()}
+              className="rounded-xl bg-base px-3 py-2.5 text-sm text-white"
+            >
+              Connect
+            </button>
           )
         ) : solConnected && selectedWallet ? (
           <SolanaFrom
@@ -413,6 +425,7 @@ export function PayForm() {
             mobile={mobile}
             onWallet={setWalletName}
             onAccount={setSolAccount}
+            onError={(err) => setError(friendlyError(err, "Couldn't connect wallet. Please try again."))}
           />
         )}
 
@@ -427,7 +440,9 @@ export function PayForm() {
         >
           {status === "signing" ? "Signing…" : status === "settling" ? "Settling…" : "Pay"}
         </button>
-        {error && <p className="text-center text-sm text-red-400">{error}</p>}
+        {error ? (
+          <p className={cn("text-center text-sm", error === "Cancelled" ? "text-muted" : "text-zinc-400")}>{error}</p>
+        ) : null}
         {receipt && (
           <div className="grid gap-1 rounded-xl border border-border bg-background p-3 text-center">
             <p className="text-sm">Settled</p>
@@ -476,29 +491,6 @@ function FromRow({
   );
 }
 
-function MobileLinks({ coinbase, phantom }: { coinbase?: boolean; phantom?: boolean }) {
-  return (
-    <div className="flex flex-wrap justify-center gap-2">
-      {coinbase && (
-        <a
-          href={coinbaseDappUrl()}
-          className="rounded-full border border-border px-2.5 py-1 text-[11px] text-muted"
-        >
-          Coinbase Wallet
-        </a>
-      )}
-      {phantom && (
-        <a
-          href={phantomBrowseUrl()}
-          className="rounded-full border border-border px-2.5 py-1 text-[11px] text-muted"
-        >
-          Phantom
-        </a>
-      )}
-    </div>
-  );
-}
-
 function SolanaConnect({
   wallets,
   selected,
@@ -506,6 +498,7 @@ function SolanaConnect({
   mobile,
   onWallet,
   onAccount,
+  onError,
 }: {
   wallets: readonly UiWallet[];
   selected?: UiWallet;
@@ -513,6 +506,7 @@ function SolanaConnect({
   mobile: boolean;
   onWallet: (name: string) => void;
   onAccount: (account: UiWalletAccount | null) => void;
+  onError: (err: unknown) => void;
 }) {
   if (selected) {
     return (
@@ -521,6 +515,7 @@ function SolanaConnect({
         selected={selected}
         onWallet={onWallet}
         onAccount={onAccount}
+        onError={onError}
       />
     );
   }
@@ -542,11 +537,13 @@ function SolanaConnectButton({
   selected,
   onWallet,
   onAccount,
+  onError,
 }: {
   wallets: readonly UiWallet[];
   selected: UiWallet;
   onWallet: (name: string) => void;
   onAccount: (account: UiWalletAccount | null) => void;
+  onError: (err: unknown) => void;
 }) {
   const [connecting, connect] = useSolanaConnect(selected);
   return (
@@ -568,7 +565,11 @@ function SolanaConnectButton({
       <button
         type="button"
         disabled={connecting}
-        onClick={() => connect().then((accounts) => onAccount(accounts[0] || null))}
+        onClick={() =>
+          connect()
+            .then((accounts) => onAccount(accounts[0] || null))
+            .catch(onError)
+        }
         className="rounded-xl bg-emerald-500 px-3 py-2.5 text-sm text-zinc-950"
       >
         {connecting ? "Connecting…" : "Connect"}
