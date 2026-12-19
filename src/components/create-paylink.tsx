@@ -106,7 +106,7 @@ export function CreatePaylink() {
           <div className="flex min-w-0 gap-2">
             <div
               className={cn(
-                "flex min-w-0 flex-1 items-center rounded-xl border border-border bg-background focus-within:border-zinc-500",
+                "flex min-w-0 flex-1 items-center rounded-xl border border-border bg-background focus-within:border-blue-500",
                 input && !detected ? "border-red-500/70" : "",
               )}
             >
@@ -130,7 +130,7 @@ export function CreatePaylink() {
               onClick={addRecipient}
               disabled={!detected}
               aria-label="Add recipient"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-zinc-950 disabled:opacity-30"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white disabled:opacity-30"
             >
               <Plus size={18} />
             </button>
@@ -161,27 +161,32 @@ export function CreatePaylink() {
             </ul>
           )}
 
-          <div className="flex min-w-0 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {(["USDC", "USDT"] as const).map((token) => {
               const checked = token === "USDC" ? usdc : usdt;
               return (
                 <label
                   key={token}
                   className={cn(
-                    "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm",
+                    "flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-sm",
                     checked
-                      ? "border-emerald-500 bg-emerald-500 font-semibold text-zinc-950"
-                      : "border-border text-muted",
+                      ? "border-blue-500 bg-blue-500/15 text-white"
+                      : "border-border bg-background text-muted",
                   )}
                 >
                   <input
                     type="checkbox"
                     checked={checked}
                     onChange={(e) => (token === "USDC" ? setUsdc(e.target.checked) : setUsdt(e.target.checked))}
-                    className={checked ? "accent-zinc-950" : "accent-zinc-100"}
+                    className="sr-only"
                   />
                   <TokenIcon token={token} />
                   {token}
+                  {checked ? (
+                    <span className="ml-auto inline-flex h-5 w-5 items-center justify-center rounded-full bg-blue-500 text-white">
+                      <Check size={12} />
+                    </span>
+                  ) : null}
                 </label>
               );
             })}
@@ -197,10 +202,10 @@ export function CreatePaylink() {
                   setAmount(preset);
                 }}
                 className={cn(
-                  "h-11 rounded-full border text-sm",
+                  "h-11 rounded-xl border text-sm",
                   !custom && amount === preset
-                    ? "border-emerald-500 bg-emerald-500 font-semibold text-zinc-950"
-                    : "border-border text-muted",
+                    ? "border-blue-500 bg-blue-600 font-medium text-white"
+                    : "border-border bg-background text-muted",
                 )}
               >
                 ${preset}
@@ -210,10 +215,10 @@ export function CreatePaylink() {
               type="button"
               onClick={() => setCustom(true)}
               className={cn(
-                "h-11 rounded-full border text-sm",
+                "h-11 rounded-xl border text-sm",
                 custom
-                  ? "border-emerald-500 bg-emerald-500 font-semibold text-zinc-950"
-                  : "border-border text-muted",
+                  ? "border-blue-500 bg-blue-600 font-medium text-white"
+                  : "border-border bg-background text-muted",
               )}
             >
               Custom
@@ -228,7 +233,7 @@ export function CreatePaylink() {
               placeholder="0.00"
               inputMode="decimal"
               className={cn(
-                "min-w-0 w-full rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm outline-none focus:border-zinc-500",
+                "min-w-0 w-full rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm outline-none focus:border-blue-500",
                 !amountOk ? "border-red-500/70" : "",
               )}
             />
@@ -238,7 +243,7 @@ export function CreatePaylink() {
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             placeholder="Label"
-            className="min-w-0 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm outline-none focus:border-zinc-500"
+            className="min-w-0 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm outline-none focus:border-blue-500"
           />
         </section>
 
@@ -247,23 +252,25 @@ export function CreatePaylink() {
             <div className="flex min-h-56 items-center justify-center rounded-xl bg-white p-3">
               {qr ? <img src={qr} alt="Paylink QR" className="h-52 w-52" /> : <div className="h-52 w-52" />}
             </div>
-            <a
-              href={paylink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="break-all font-mono text-xs hover:text-emerald-400 hover:underline"
-            >
-              {paylink}
-            </a>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex items-start gap-2">
+              <a
+                href={paylink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-w-0 flex-1 break-all font-mono text-xs text-blue-400 underline underline-offset-4 hover:text-blue-300"
+              >
+                {paylink} ↗
+              </a>
               <button
                 type="button"
                 onClick={() => copy(paylink, "link")}
                 aria-label="Copy paylink"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border"
               >
                 {copied === "link" ? <Check size={16} /> : <Copy size={16} />}
               </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
               <a
                 href={qr || undefined}
                 download="x402-paylink.png"
