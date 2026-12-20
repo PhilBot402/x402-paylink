@@ -118,9 +118,10 @@ function serviceIconUrl(resource: string) {
 const discoverySchema = {
   type: "object",
   properties: {
-    amount: { type: "string", description: "USD amount, e.g. 1.50" },
+    amount: { type: "string", description: "USD amount" },
     tokens: { type: "string", description: "USDC, USDT, or USDC,USDT" },
     label: { type: "string", description: "Optional payment label" },
+    memo: { type: "string", description: "Alias for label" },
   },
   required: ["amount"],
 };
@@ -139,8 +140,7 @@ const receiptSchema = {
   required: ["ok", "txHash", "network", "token", "amount", "payTo", "explorerUrl", "memo"],
 };
 
-const PAYLINK_DESCRIPTION =
-  "Non-custodial x402 paylink for USDC and USDT on Base and Solana. Create your own free paylink by putting your Base and/or Solana address in /pay/<targets>?amount=1.50&tokens=USDC,USDT&label=memo (or call POST /api/create for a validated link + QR).";
+const PAYLINK_DESCRIPTION = "Complete a payment to the recipient in a Paylink URL.";
 
 export function routeConfig(
   method: "GET" | "POST",
@@ -188,7 +188,16 @@ export function routeConfig(
     schema: receiptSchema,
   };
   const pathParams = { [pathKey]: pathValue };
-  const pathParamsSchema = { properties: { [pathKey]: { type: "string" } }, required: [pathKey] };
+  const pathParamsSchema = {
+    properties: {
+      [pathKey]: {
+        type: "string",
+        description:
+          pathKey === "targets" ? "Base and/or Solana recipient addresses" : "Base or Solana recipient address",
+      },
+    },
+    required: [pathKey],
+  };
   const resourceUrl = new URL(resource);
   const declared = declareDiscoveryExtension(
     method === "GET"
@@ -243,8 +252,12 @@ const createInputSchema = {
       description: "Base and/or Solana recipient address, or addresses",
       oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
     },
-    amount: { description: "USD amount, e.g. 1.50", oneOf: [{ type: "string" }, { type: "number" }] },
-    tokens: { type: "array", items: { type: "string", enum: ["USDC", "USDT"] } },
+    amount: { description: "USD amount", oneOf: [{ type: "string" }, { type: "number" }] },
+    tokens: {
+      type: "array",
+      items: { type: "string", enum: ["USDC", "USDT"] },
+      description: "USDC and/or USDT",
+    },
     label: { type: "string", description: "Optional payment label" },
   },
   required: ["targets", "amount"],
@@ -270,7 +283,7 @@ export function createRouteConfig(resource: string): RouteConfig {
   if (payTo) {
     accepts.push({
       scheme: "batch-settlement",
-      price: "$0.001",
+      price: "$0.0001",
       network: BASE_NETWORK,
       payTo,
       extra: { minDeposit: "100000" },
@@ -302,7 +315,7 @@ export function createRouteConfig(resource: string): RouteConfig {
     accepts,
     resource,
     description:
-      "Create a validated x402 paylink URL and QR for USDC and USDT on Base and Solana. Free minting is also available at /pay/<targets>?amount=1.50&tokens=USDC,USDT&label=memo.",
+      "Generate a shareable payment link and QR code for a recipient wallet, with an optional amount and memo. Ideal for invoices, checkouts, and payment requests.",
     mimeType: "application/json",
     serviceName: "x402 Paylink",
     tags: ["checkout", "links", "qr", "invoicing", "transfers"],
