@@ -1,5 +1,6 @@
 import { isAddress } from "viem";
 import { validateSvmAddress } from "@x402/svm";
+import { hasPaymentHeader } from "./unpaid-cache";
 import type { PayNetwork, TokenSymbol } from "./tokens";
 
 export type PayTarget = {
@@ -12,6 +13,8 @@ export type PayParams = {
   tokens: TokenSymbol[];
   memo: string;
 };
+
+export const PROBE_AMOUNT = "0.01";
 
 export function parseAmount(amount: string) {
   if (!/^\d+(\.\d{1,6})?$/.test(amount) || Number(amount) <= 0) return null;
@@ -78,7 +81,8 @@ export async function readPayParams(request: Request): Promise<PayParams | { err
       body = {};
     }
   }
-  const amount = String(body.amount ?? url.searchParams.get("amount") ?? "");
+  const rawAmount = String(body.amount ?? url.searchParams.get("amount") ?? "").trim();
+  const amount = rawAmount || (hasPaymentHeader(request) ? "" : PROBE_AMOUNT);
   const tokens = parseTokens(
     String(body.tokens ?? url.searchParams.get("tokens") ?? body.token ?? url.searchParams.get("token") ?? ""),
   );
