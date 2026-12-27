@@ -3,6 +3,7 @@ import { withX402 } from "@x402/next";
 import QRCode from "qrcode";
 import { isAddress } from "viem";
 import { encodeTargets, parseAmount, parseTargets, parseTokens } from "@/lib/pay";
+import { withUnpaidChallengeCache } from "@/lib/unpaid-cache";
 import { createRouteConfig, resourceServer } from "@/lib/x402-server";
 
 export const dynamic = "force-dynamic";
@@ -57,5 +58,5 @@ export async function POST(request: NextRequest) {
     paid = withX402(createPaylink, createRouteConfig(resource), resourceServer);
     paidHandlers.set(resource, paid);
   }
-  return paid(request);
+  return withUnpaidChallengeCache(request, `POST:${resource}`, () => paid(request));
 }

@@ -3,6 +3,7 @@ import { withX402 } from "@x402/next";
 import { decodePaymentResponseHeader, decodePaymentSignatureHeader } from "@x402/core/http";
 import { BASE_NETWORK, explorerUrl, tokenFromAsset, type PayNetwork } from "./tokens";
 import { addressFromPath, encodeTargets, isPayAddress, parseTargets, readPayParams, type PayTarget } from "./pay";
+import { withUnpaidChallengeCache } from "./unpaid-cache";
 import { resourceServer, routeConfig } from "./x402-server";
 
 const paidHandlers = new Map<string, (request: NextRequest) => Promise<NextResponse<unknown>>>();
@@ -57,7 +58,11 @@ async function handlePay(
     );
     paidHandlers.set(key, paid);
   }
-  const response = await paid(request);
+  const response = await withUnpaidChallengeCache(
+    request,
+    `${request.method}:${params.amount}:${params.tokens.join(",")}:${resource}`,
+    () => paid(request),
+  );
   if (response.status !== 200) return response;
   const header = response.headers.get("PAYMENT-RESPONSE") || response.headers.get("payment-response");
   if (!header) return response;
