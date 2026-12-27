@@ -2,7 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { withX402 } from "@x402/next";
 import { decodePaymentResponseHeader, decodePaymentSignatureHeader } from "@x402/core/http";
 import { BASE_NETWORK, explorerUrl, tokenFromAsset, type PayNetwork } from "./tokens";
-import { addressFromPath, encodeTargets, isPayAddress, parseTargets, readPayParams, type PayTarget } from "./pay";
+import {
+  addressFromPath,
+  encodeTargets,
+  isPayAddress,
+  parseTargets,
+  probePayAddress,
+  probeTargets,
+  readPayParams,
+  unpaidProbePath,
+  type PayTarget,
+} from "./pay";
 import { withUnpaidChallengeCache } from "./unpaid-cache";
 import { resourceServer, routeConfig } from "./x402-server";
 
@@ -83,7 +93,11 @@ async function handlePay(
 
 export function payRoute(network: PayNetwork, method: "GET" | "POST") {
   return async (request: NextRequest) => {
-    const payTo = addressFromPath(request.nextUrl.pathname);
+    const payTo = unpaidProbePath(
+      request,
+      addressFromPath(request.nextUrl.pathname),
+      probePayAddress(network),
+    );
     if (!isPayAddress(network, payTo)) {
       return NextResponse.json({ error: "invalid address" }, { status: 400 });
     }
@@ -93,7 +107,7 @@ export function payRoute(network: PayNetwork, method: "GET" | "POST") {
 
 export function unifiedPayRoute(method: "GET" | "POST") {
   return async (request: NextRequest) => {
-    const raw = addressFromPath(request.nextUrl.pathname);
+    const raw = unpaidProbePath(request, addressFromPath(request.nextUrl.pathname), probeTargets());
     const targets = parseTargets(raw);
     if ("error" in targets) return NextResponse.json({ error: targets.error }, { status: 400 });
     const encoded = encodeTargets(targets);

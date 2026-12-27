@@ -36,6 +36,35 @@ export function isPayAddress(network: PayNetwork, address: string) {
   return detectNetwork(address) === network;
 }
 
+const OPENAPI_PLACEHOLDER = /^\{[^}]+\}$/;
+const EXAMPLE_BASE_ADDRESS = "0x0000000000000000000000000000000000000001";
+const EXAMPLE_SOLANA_ADDRESS = "11111111111111111111111111111111";
+
+function isOpenApiPlaceholder(value: string) {
+  return OPENAPI_PLACEHOLDER.test(value);
+}
+
+export function probePayAddress(network: PayNetwork) {
+  if (network === "base") {
+    const value = process.env.PAY_TO?.trim() ?? "";
+    return isAddress(value) ? value : EXAMPLE_BASE_ADDRESS;
+  }
+  const value = process.env.SVM_PAY_TO?.trim() ?? "";
+  return validateSvmAddress(value) ? value : EXAMPLE_SOLANA_ADDRESS;
+}
+
+export function probeTargets() {
+  return encodeTargets([
+    { network: "base", address: probePayAddress("base") },
+    { network: "solana", address: probePayAddress("solana") },
+  ]);
+}
+
+export function unpaidProbePath(request: Request, raw: string, fallback: string) {
+  if (hasPaymentHeader(request) || !isOpenApiPlaceholder(raw)) return raw;
+  return fallback;
+}
+
 export function encodeTargets(targets: PayTarget[]) {
   const base = targets.find((item) => item.network === "base")?.address;
   const solana = targets.find((item) => item.network === "solana")?.address;
