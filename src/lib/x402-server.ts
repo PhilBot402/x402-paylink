@@ -10,7 +10,7 @@ import { BUILDER_CODE, builderCodeResourceServerExtension, declareBuilderCodeExt
 import { getAddress, isAddress } from "viem";
 import { validateSvmAddress } from "@x402/svm";
 import { BASE_NETWORK, BASE_USDT, SOLANA_NETWORK, explorerUrl, type PayNetwork, type TokenSymbol } from "./tokens";
-import { toAtomic, type PayTarget } from "./pay";
+import { PROBE_AMOUNT, toAtomic, type PayTarget } from "./pay";
 
 function facilitatorClient() {
   if (process.env.FACILITATOR_URL) {
@@ -83,7 +83,8 @@ async function amountFromContext(context: HTTPRequestContext) {
     const parsed = await adapter.getBody();
     if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
   }
-  return String(body.amount ?? queryValue(adapter.getQueryParam?.("amount")));
+  const amount = String(body.amount ?? queryValue(adapter.getQueryParam?.("amount"))).trim();
+  return amount || PROBE_AMOUNT;
 }
 
 function usdcPrice(amount: string, network: PayNetwork): Price {
@@ -112,7 +113,7 @@ function serviceIconUrl(resource: string) {
     !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(resourceUrl.hostname) &&
     !resourceUrl.hostname.includes(":")
     ? `${resourceUrl.origin}/icon.png`
-    : "https://x402-paylink-philbot403.vercel.app/icon.png";
+    : "https://x402-paylink.vercel.app/icon.png";
 }
 
 const discoverySchema = {
@@ -123,7 +124,6 @@ const discoverySchema = {
     label: { type: "string", description: "Optional payment label" },
     memo: { type: "string", description: "Alias for label" },
   },
-  required: ["amount"],
 };
 
 const receiptSchema = {
@@ -217,7 +217,6 @@ export function routeConfig(
     bazaar.schema.properties.input.properties.queryParams = {
       type: "object",
       properties: discoverySchema.properties,
-      required: discoverySchema.required,
     };
   }
   return {
@@ -281,6 +280,7 @@ export function createRouteConfig(resource: string): RouteConfig {
   const svmPayTo = process.env.SVM_PAY_TO?.trim() ?? "";
   const accepts = [];
   if (payTo) {
+    accepts.push({ scheme: "exact", price: "$0.001", network: BASE_NETWORK, payTo });
     accepts.push({
       scheme: "batch-settlement",
       price: "$0.0001",
@@ -288,7 +288,6 @@ export function createRouteConfig(resource: string): RouteConfig {
       payTo,
       extra: { minDeposit: "100000" },
     });
-    accepts.push({ scheme: "exact", price: "$0.001", network: BASE_NETWORK, payTo });
   }
   if (svmPayTo && validateSvmAddress(svmPayTo)) {
     accepts.push({ scheme: "exact", price: "$0.001 USDC", network: SOLANA_NETWORK, payTo: svmPayTo });

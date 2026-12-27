@@ -1,3 +1,76 @@
+const SITE_URL = "https://x402-paylink.vercel.app";
+
+const free = { security: [] as [] };
+
+const fixedPayment = {
+  "x-payment-info": {
+    protocols: [{ x402: {} }],
+    price: { mode: "fixed", currency: "USD", amount: "0.001" },
+  },
+};
+
+const dynamicPayment = {
+  "x-payment-info": {
+    protocols: [{ x402: {} }],
+    price: { mode: "dynamic", currency: "USD", min: "0.01", max: "10000" },
+  },
+};
+
+const payPathTargets = {
+  name: "targets",
+  in: "path",
+  required: true,
+  schema: { type: "string" },
+  description: "Base 0x address, Solana pubkey, or Base+Solana",
+};
+
+const payPathAddress = (description: string) => ({
+  name: "address",
+  in: "path" as const,
+  required: true,
+  schema: { type: "string" },
+  description,
+});
+
+const payQuery = [
+  {
+    name: "amount",
+    in: "query",
+    schema: { type: "string" },
+    description: "Positive USD decimal with up to 6 places. Unpaid probes default to 0.01.",
+  },
+  { name: "tokens", in: "query", schema: { type: "string" }, description: "USDC, USDT, or USDC,USDT. Defaults to USDC,USDT." },
+  { name: "token", in: "query", schema: { type: "string" }, description: "Alias for tokens" },
+  { name: "memo", in: "query", schema: { type: "string" }, description: "Optional payment memo" },
+  { name: "label", in: "query", schema: { type: "string" }, description: "Alias for memo" },
+];
+
+const payBody = {
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        properties: {
+          amount: { type: "string", description: "Positive USD decimal with up to 6 places. Unpaid probes default to 0.01." },
+          tokens: { type: "string", description: "USDC, USDT, or USDC,USDT" },
+          token: { type: "string", description: "Alias for tokens" },
+          memo: { type: "string", description: "Optional payment memo" },
+          label: { type: "string", description: "Alias for memo" },
+        },
+      },
+    },
+  },
+};
+
+const payReceipt = {
+  "200": {
+    description: "Settled payment receipt",
+    content: { "application/json": { schema: { $ref: "#/components/schemas/Receipt" } } },
+  },
+  "400": { $ref: "#/components/responses/BadRequest" },
+  "402": { $ref: "#/components/responses/PaymentRequired" },
+};
+
 const spec = {
   openapi: "3.1.0",
   info: {
@@ -5,18 +78,22 @@ const spec = {
     version: "0.1.0",
     description:
       "Create shareable payment links and QR codes for invoices, tips, checkouts, or gas-sponsored stablecoin transfers.",
+    contact: { email: "philbot402@mail.grokbot.com" },
+    "x-guidance":
+      "Call POST /api/create to generate a paylink and QR code. Pay a recipient with GET or POST /api/pay/{targets} using a Base address, a Solana address, or both. Unpaid requests return HTTP 402 with PAYMENT-REQUIRED. Retry with PAYMENT-SIGNATURE. Amount is a USD decimal. Unpaid probes without amount default to 0.01.",
   },
-  servers: [{ url: "https://x402-paylink-philbot403.vercel.app" }],
+  servers: [{ url: SITE_URL }],
   tags: [
     {
       name: "Payment",
       description:
-        "Unpaid requests to paid routes return HTTP 402 with PAYMENT-REQUIRED. Retry with PAYMENT-SIGNATURE. Settled responses include PAYMENT-RESPONSE. POST /api/create: Base (eip155:8453) batch-settlement at $0.0001 and exact at $0.001; Solana (solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp) exact at $0.001 USDC. Pay routes settle exact for the recipient amount on Base and Solana in USDC and/or USDT. Base USDT uses Permit2. Paid routes advertise ERC-8021 builder code bc_7m4qmalr when configured.",
+        "Unpaid requests to paid routes return HTTP 402 with PAYMENT-REQUIRED. Retry with PAYMENT-SIGNATURE. Settled responses include PAYMENT-RESPONSE. POST /api/create: Base (eip155:8453) exact at $0.001 and batch-settlement at $0.0001; Solana (solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp) exact at $0.001 USDC. Pay routes settle exact for the recipient amount on Base and Solana in USDC and/or USDT. Base USDT uses Permit2. Paid routes advertise ERC-8021 builder code bc_7m4qmalr when configured.",
     },
   ],
   paths: {
     "/llms.txt": {
       get: {
+        ...free,
         summary: "LLM-oriented API summary",
         responses: {
           "200": {
@@ -28,6 +105,7 @@ const spec = {
     },
     "/openapi.json": {
       get: {
+        ...free,
         summary: "OpenAPI document",
         responses: {
           "200": {
@@ -39,6 +117,7 @@ const spec = {
     },
     "/": {
       get: {
+        ...free,
         summary: "Create-paylink UI",
         responses: {
           "200": { description: "HTML checkout creator", content: { "text/html": { schema: { type: "string" } } } },
@@ -47,6 +126,7 @@ const spec = {
     },
     "/pay": {
       get: {
+        ...free,
         summary: "Wallet checkout UI",
         parameters: [
           { name: "to", in: "query", schema: { type: "string" }, description: "Base and/or Solana recipient addresses" },
@@ -64,81 +144,34 @@ const spec = {
     },
     "/pay/{targets}": {
       get: {
-        summary: "Canonical paylink",
+        ...free,
+        summary: "Canonical paylink checkout",
         description:
-          "Browsers receive checkout HTML. Agents, and requests with PAYMENT-SIGNATURE, use the same 402 and receipt flow as GET /api/pay/{targets}.",
-        parameters: [
-          {
-            name: "targets",
-            in: "path",
-            required: true,
-            schema: { type: "string" },
-            description: "Base 0x address, Solana pubkey, or Base+Solana",
-          },
-          { name: "amount", in: "query", schema: { type: "string" }, description: "Positive USD decimal with up to 6 places. Required for agents." },
-          { name: "tokens", in: "query", schema: { type: "string" }, description: "USDC, USDT, or USDC,USDT. Defaults to USDC,USDT." },
-          { name: "label", in: "query", schema: { type: "string" }, description: "Optional payment label" },
-          { name: "memo", in: "query", schema: { type: "string" }, description: "Alias for label" },
-        ],
+          "Browser checkout HTML. Agents should call GET or POST /api/pay/{targets}. Non-HTML requests are rewritten to that paid API.",
+        parameters: [payPathTargets, ...payQuery],
         responses: {
           "200": {
-            description: "Checkout HTML for browsers, or a settled receipt for agents",
+            description: "Checkout HTML for browsers",
             content: {
               "text/html": { schema: { type: "string" } },
-              "application/json": { schema: { $ref: "#/components/schemas/Receipt" } },
             },
           },
-          "400": { $ref: "#/components/responses/BadRequest" },
-          "402": { $ref: "#/components/responses/PaymentRequired" },
         },
       },
       post: {
+        ...dynamicPayment,
         summary: "Pay a canonical paylink",
         description: "Rewritten to POST /api/pay/{targets}.",
-        parameters: [
-          {
-            name: "targets",
-            in: "path",
-            required: true,
-            schema: { type: "string" },
-            description: "Base 0x address, Solana pubkey, or Base+Solana",
-          },
-          { name: "amount", in: "query", schema: { type: "string" }, description: "Positive USD decimal with up to 6 places" },
-          { name: "tokens", in: "query", schema: { type: "string" }, description: "USDC, USDT, or USDC,USDT. Defaults to USDC,USDT." },
-          { name: "token", in: "query", schema: { type: "string" }, description: "Alias for tokens" },
-          { name: "memo", in: "query", schema: { type: "string" }, description: "Optional payment memo" },
-          { name: "label", in: "query", schema: { type: "string" }, description: "Alias for memo" },
-        ],
-        requestBody: {
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                properties: {
-                  amount: { type: "string", description: "Positive USD decimal with up to 6 places" },
-                  tokens: { type: "string", description: "USDC, USDT, or USDC,USDT" },
-                  token: { type: "string", description: "Alias for tokens" },
-                  memo: { type: "string", description: "Optional payment memo" },
-                  label: { type: "string", description: "Alias for memo" },
-                },
-              },
-            },
-          },
-        },
-        responses: {
-          "200": {
-            description: "Settled payment receipt",
-            content: { "application/json": { schema: { $ref: "#/components/schemas/Receipt" } } },
-          },
-          "400": { $ref: "#/components/responses/BadRequest" },
-          "402": { $ref: "#/components/responses/PaymentRequired" },
-        },
+        parameters: [payPathTargets, ...payQuery],
+        requestBody: payBody,
+        responses: payReceipt,
       },
     },
     "/api/create": {
       post: {
+        ...fixedPayment,
         summary: "Create a paylink and QR code",
-        description: "Price: Base batch-settlement $0.0001, Base exact $0.001, Solana exact $0.001 USDC.",
+        description: "Price: Base exact $0.001, Base batch-settlement $0.0001, Solana exact $0.001 USDC.",
         requestBody: {
           required: true,
           content: { "application/json": { schema: { $ref: "#/components/schemas/CreateRequest" } } },
@@ -159,206 +192,54 @@ const spec = {
     },
     "/api/pay/{targets}": {
       get: {
+        ...dynamicPayment,
         summary: "Pay a recipient",
         description: "Settles exact for the recipient amount on Base and/or Solana in USDC and/or USDT.",
-        parameters: [
-          {
-            name: "targets",
-            in: "path",
-            required: true,
-            schema: { type: "string" },
-            description: "Base 0x address, Solana pubkey, or Base+Solana",
-          },
-          {
-            name: "amount",
-            in: "query",
-            required: true,
-            schema: { type: "string" },
-            description: "Positive USD decimal with up to 6 places",
-          },
-          { name: "tokens", in: "query", schema: { type: "string" }, description: "USDC, USDT, or USDC,USDT. Defaults to USDC,USDT." },
-          { name: "token", in: "query", schema: { type: "string" }, description: "Alias for tokens" },
-          { name: "memo", in: "query", schema: { type: "string" }, description: "Optional payment memo" },
-          { name: "label", in: "query", schema: { type: "string" }, description: "Alias for memo" },
-        ],
-        responses: {
-          "200": {
-            description: "Settled payment receipt",
-            content: { "application/json": { schema: { $ref: "#/components/schemas/Receipt" } } },
-          },
-          "400": { $ref: "#/components/responses/BadRequest" },
-          "402": { $ref: "#/components/responses/PaymentRequired" },
-        },
+        parameters: [payPathTargets, ...payQuery],
+        responses: payReceipt,
       },
       post: {
+        ...dynamicPayment,
         summary: "Pay a recipient",
         description: "Settles exact for the recipient amount on Base and/or Solana in USDC and/or USDT. Body values override query.",
-        parameters: [
-          {
-            name: "targets",
-            in: "path",
-            required: true,
-            schema: { type: "string" },
-            description: "Base 0x address, Solana pubkey, or Base+Solana",
-          },
-          { name: "amount", in: "query", schema: { type: "string" }, description: "Positive USD decimal with up to 6 places" },
-          { name: "tokens", in: "query", schema: { type: "string" }, description: "USDC, USDT, or USDC,USDT. Defaults to USDC,USDT." },
-          { name: "token", in: "query", schema: { type: "string" }, description: "Alias for tokens" },
-          { name: "memo", in: "query", schema: { type: "string" }, description: "Optional payment memo" },
-          { name: "label", in: "query", schema: { type: "string" }, description: "Alias for memo" },
-        ],
-        requestBody: {
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                properties: {
-                  amount: { type: "string", description: "Positive USD decimal with up to 6 places" },
-                  tokens: { type: "string", description: "USDC, USDT, or USDC,USDT" },
-                  token: { type: "string", description: "Alias for tokens" },
-                  memo: { type: "string", description: "Optional payment memo" },
-                  label: { type: "string", description: "Alias for memo" },
-                },
-              },
-            },
-          },
-        },
-        responses: {
-          "200": {
-            description: "Settled payment receipt",
-            content: { "application/json": { schema: { $ref: "#/components/schemas/Receipt" } } },
-          },
-          "400": { $ref: "#/components/responses/BadRequest" },
-          "402": { $ref: "#/components/responses/PaymentRequired" },
-        },
+        parameters: [payPathTargets, ...payQuery],
+        requestBody: payBody,
+        responses: payReceipt,
       },
     },
     "/api/pay/base/{address}": {
       get: {
+        ...dynamicPayment,
         summary: "Pay a Base recipient",
-        parameters: [
-          { name: "address", in: "path", required: true, schema: { type: "string" }, description: "Base recipient address" },
-          {
-            name: "amount",
-            in: "query",
-            required: true,
-            schema: { type: "string" },
-            description: "Positive USD decimal with up to 6 places",
-          },
-          { name: "tokens", in: "query", schema: { type: "string" }, description: "USDC, USDT, or USDC,USDT. Defaults to USDC,USDT." },
-          { name: "token", in: "query", schema: { type: "string" }, description: "Alias for tokens" },
-          { name: "memo", in: "query", schema: { type: "string" }, description: "Optional payment memo" },
-          { name: "label", in: "query", schema: { type: "string" }, description: "Alias for memo" },
-        ],
-        responses: {
-          "200": {
-            description: "Settled payment receipt",
-            content: { "application/json": { schema: { $ref: "#/components/schemas/Receipt" } } },
-          },
-          "400": { $ref: "#/components/responses/BadRequest" },
-          "402": { $ref: "#/components/responses/PaymentRequired" },
-        },
+        parameters: [payPathAddress("Base recipient address"), ...payQuery],
+        responses: payReceipt,
       },
       post: {
+        ...dynamicPayment,
         summary: "Pay a Base recipient",
-        parameters: [
-          { name: "address", in: "path", required: true, schema: { type: "string" }, description: "Base recipient address" },
-          { name: "amount", in: "query", schema: { type: "string" }, description: "Positive USD decimal with up to 6 places" },
-          { name: "tokens", in: "query", schema: { type: "string" }, description: "USDC, USDT, or USDC,USDT. Defaults to USDC,USDT." },
-          { name: "token", in: "query", schema: { type: "string" }, description: "Alias for tokens" },
-          { name: "memo", in: "query", schema: { type: "string" }, description: "Optional payment memo" },
-          { name: "label", in: "query", schema: { type: "string" }, description: "Alias for memo" },
-        ],
-        requestBody: {
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                properties: {
-                  amount: { type: "string", description: "Positive USD decimal with up to 6 places" },
-                  tokens: { type: "string", description: "USDC, USDT, or USDC,USDT" },
-                  token: { type: "string", description: "Alias for tokens" },
-                  memo: { type: "string", description: "Optional payment memo" },
-                  label: { type: "string", description: "Alias for memo" },
-                },
-              },
-            },
-          },
-        },
-        responses: {
-          "200": {
-            description: "Settled payment receipt",
-            content: { "application/json": { schema: { $ref: "#/components/schemas/Receipt" } } },
-          },
-          "400": { $ref: "#/components/responses/BadRequest" },
-          "402": { $ref: "#/components/responses/PaymentRequired" },
-        },
+        parameters: [payPathAddress("Base recipient address"), ...payQuery],
+        requestBody: payBody,
+        responses: payReceipt,
       },
     },
     "/api/pay/solana/{address}": {
       get: {
+        ...dynamicPayment,
         summary: "Pay a Solana recipient",
-        parameters: [
-          { name: "address", in: "path", required: true, schema: { type: "string" }, description: "Solana recipient address" },
-          {
-            name: "amount",
-            in: "query",
-            required: true,
-            schema: { type: "string" },
-            description: "Positive USD decimal with up to 6 places",
-          },
-          { name: "tokens", in: "query", schema: { type: "string" }, description: "USDC, USDT, or USDC,USDT. Defaults to USDC,USDT." },
-          { name: "token", in: "query", schema: { type: "string" }, description: "Alias for tokens" },
-          { name: "memo", in: "query", schema: { type: "string" }, description: "Optional payment memo" },
-          { name: "label", in: "query", schema: { type: "string" }, description: "Alias for memo" },
-        ],
-        responses: {
-          "200": {
-            description: "Settled payment receipt",
-            content: { "application/json": { schema: { $ref: "#/components/schemas/Receipt" } } },
-          },
-          "400": { $ref: "#/components/responses/BadRequest" },
-          "402": { $ref: "#/components/responses/PaymentRequired" },
-        },
+        parameters: [payPathAddress("Solana recipient address"), ...payQuery],
+        responses: payReceipt,
       },
       post: {
+        ...dynamicPayment,
         summary: "Pay a Solana recipient",
-        parameters: [
-          { name: "address", in: "path", required: true, schema: { type: "string" }, description: "Solana recipient address" },
-          { name: "amount", in: "query", schema: { type: "string" }, description: "Positive USD decimal with up to 6 places" },
-          { name: "tokens", in: "query", schema: { type: "string" }, description: "USDC, USDT, or USDC,USDT. Defaults to USDC,USDT." },
-          { name: "token", in: "query", schema: { type: "string" }, description: "Alias for tokens" },
-          { name: "memo", in: "query", schema: { type: "string" }, description: "Optional payment memo" },
-          { name: "label", in: "query", schema: { type: "string" }, description: "Alias for memo" },
-        ],
-        requestBody: {
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                properties: {
-                  amount: { type: "string", description: "Positive USD decimal with up to 6 places" },
-                  tokens: { type: "string", description: "USDC, USDT, or USDC,USDT" },
-                  token: { type: "string", description: "Alias for tokens" },
-                  memo: { type: "string", description: "Optional payment memo" },
-                  label: { type: "string", description: "Alias for memo" },
-                },
-              },
-            },
-          },
-        },
-        responses: {
-          "200": {
-            description: "Settled payment receipt",
-            content: { "application/json": { schema: { $ref: "#/components/schemas/Receipt" } } },
-          },
-          "400": { $ref: "#/components/responses/BadRequest" },
-          "402": { $ref: "#/components/responses/PaymentRequired" },
-        },
+        parameters: [payPathAddress("Solana recipient address"), ...payQuery],
+        requestBody: payBody,
+        responses: payReceipt,
       },
     },
     "/api/rpc/base": {
       post: {
+        ...free,
         summary: "Proxy a Base JSON-RPC request",
         description:
           "Allowlisted methods: eth_chainId, eth_call, eth_blockNumber, eth_getBalance, eth_getTransactionCount, eth_getTransactionReceipt, eth_getCode, eth_estimateGas, eth_gasPrice, eth_maxPriorityFeePerGas, eth_feeHistory.",
@@ -382,6 +263,7 @@ const spec = {
     },
     "/api/rpc/solana": {
       post: {
+        ...free,
         summary: "Proxy a Solana JSON-RPC request",
         description:
           "Allowlisted methods: getLatestBlockhash, getAccountInfo, getMultipleAccounts, getTokenAccountsByOwner, getTokenAccountBalance, getBalance, getMinimumBalanceForRentExemption, getFeeForMessage, getSlot, getBlockHeight, getEpochInfo.",
@@ -411,7 +293,7 @@ const spec = {
         content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
       },
       PaymentRequired: {
-        description: "Payment required. Inspect the PAYMENT-REQUIRED header and retry with PAYMENT-SIGNATURE.",
+        description: "Payment Required",
       },
     },
     schemas: {
