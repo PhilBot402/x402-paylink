@@ -40,8 +40,23 @@ const OPENAPI_PLACEHOLDER = /^\{[^}]+\}$/;
 const EXAMPLE_BASE_ADDRESS = "0x0000000000000000000000000000000000000001";
 const EXAMPLE_SOLANA_ADDRESS = "11111111111111111111111111111111";
 
+function decodePathValue(value: string) {
+  let decoded = value;
+  for (let i = 0; i < 3; i += 1) {
+    if (!decoded.includes("%")) break;
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    } catch {
+      break;
+    }
+  }
+  return decoded;
+}
+
 function isOpenApiPlaceholder(value: string) {
-  return OPENAPI_PLACEHOLDER.test(value);
+  return OPENAPI_PLACEHOLDER.test(decodePathValue(value));
 }
 
 export function probePayAddress(network: PayNetwork) {
@@ -122,5 +137,5 @@ export async function readPayParams(request: Request): Promise<PayParams | { err
 }
 
 export function addressFromPath(pathname: string) {
-  return decodeURIComponent(pathname.split("/").filter(Boolean).at(-1) ?? "");
+  return decodePathValue(pathname.split("/").filter(Boolean).at(-1) ?? "");
 }

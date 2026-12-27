@@ -8,11 +8,26 @@ function wantsCheckout(request: NextRequest) {
   return accept.includes("text/html") || accept.includes("text/x-component");
 }
 
+function decodePayPath(value: string) {
+  let decoded = value;
+  for (let i = 0; i < 3; i += 1) {
+    if (!decoded.includes("%")) break;
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    } catch {
+      break;
+    }
+  }
+  return decoded;
+}
+
 export function proxy(request: NextRequest) {
   const paid = request.headers.get("payment-signature");
   if (request.method === "POST" || paid || !wantsCheckout(request)) {
     const url = request.nextUrl.clone();
-    url.pathname = `/api/pay/${request.nextUrl.pathname.slice("/pay/".length)}`;
+    url.pathname = `/api/pay/${decodePayPath(request.nextUrl.pathname.slice("/pay/".length))}`;
     return NextResponse.rewrite(url);
   }
   return NextResponse.next();
